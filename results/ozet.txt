@@ -1,0 +1,22 @@
+dosya ham zstd19 brotli11 xz9e EFEX3.1 en_iyi_rakibe_gore
+log_Android.log 279076 16426 15300 15384 9388 %38.6
+log_OpenSSH.log 225216 10854 10112 9740 4376 %55.1
+log_Zookeeper.log 279891 16600 14957 14876 8506 %42.8
+num_power.csv 1048576 113809 106270 99524 49002 %50.8
+sil_mozilla 1048576 253485 229845 218628 189498 %13.3
+sil_mr 1048576 353860 311782 305128 243873 %20.1
+sil_nci 1048576 64619 60050 59132 41345 %30.1
+sil_osdb 1048576 343256 312094 313924 255871 %18.0
+sil_reymont 1048576 230637 227752 225836 160045 %29.1
+sil_webster 1048576 257881 247231 254100 183772 %25.7
+sil_x-ray 1048576 681748 605811 583544 484393 %17.0
+sil_xml 1048576 21558 20365 20244 16419 %18.9
+tr_wikipedia.txt 1048576 321086 309300 313112 245286 %20.7
+tr_wikisource.txt 1048576 295082 288244 289684 223169 %22.6
+TOPLAM 12318519 2980901 2759113 2722856 2114943 %22.3
+wikipedia belge 100 ham 485972 zstd 206984 brotli 193540 xz 215268 zstd+256K metin 166611 CMX 190269 CMX+model 132023
+  CMX / belge basina en iyi klasik %1.7 [-1.7, 4.7] | CMX+model / en iyi klasik %31.8 [30.6, 33.0] | CMX+model / zstd+ayni metin %20.8 [19.9, 21.5] kayip belge 74
+wikisource belge 70 ham 1098124 zstd 379947 brotli 363023 xz 383860 zstd+256K metin 326584 CMX 317033 CMX+model 250308
+  CMX / belge basina en iyi klasik %12.7 [10.9, 14.1] | CMX+model / en iyi klasik %31.0 [30.2, 31.8] | CMX+model / zstd+ayni metin %23.4 [22.7, 24.0] kayip belge 21
+hepsi belge 170 ham 1584096 zstd 586931 brotli 556563 xz 599128 zstd+256K metin 493195 CMX 507302 CMX+model 382331
+  CMX / belge basina en iyi klasik %8.9 [6.7, 10.5] | CMX+model / en iyi klasik %31.3 [30.6, 32.0] | CMX+model / zstd+ayni metin %22.5 [21.9, 23.0] kayip belge 95

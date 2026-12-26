@@ -1,0 +1,8 @@
+models/msg_16k.txt n 600 raw 22933 coded 9995 rawmode 0 ms/msg(enc+dec) 1.60
+models/msg_16k.txt n 679 raw 54962 coded 27676 rawmode 8 ms/msg(enc+dec) 2.09
+models/msg_64k.txt n 600 raw 22933 coded 8720 rawmode 1 ms/msg(enc+dec) 3.44
+models/msg_64k.txt n 679 raw 54962 coded 25389 rawmode 3 ms/msg(enc+dec) 3.43
+models/msg_256k.txt n 600 raw 22933 coded 7833 rawmode 1 ms/msg(enc+dec) 8.70
+models/msg_256k.txt n 679 raw 54962 coded 23170 rawmode 2 ms/msg(enc+dec) 8.64
+models/mix_256k.txt n 600 raw 22933 coded 7993 rawmode 1 ms/msg(enc+dec) 8.42
+models/mix_256k.txt n 679 raw 54962 coded 21155 rawmode 1 ms/msg(enc+dec) 8.15

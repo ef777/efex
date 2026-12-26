@@ -1,0 +1,14 @@
+build/
+third_party/
+corpus/dl/
+corpus/train/
+corpus/dev/
+corpus/test/
+corpus/airq/
+corpus/power/
+corpus/silesia/
+models/
+v3.0/
+*.efx
+*.efextmp
+__pycache__/

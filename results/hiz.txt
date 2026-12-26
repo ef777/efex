@@ -1,0 +1,3 @@
+EFEX2_MIMARI.md N 71827 | zstd19 27889 e 2.32 d 624 | cm7 25580 e 0.624 d 0.616 | cmx 22774 e 0.518 d 0.489 MB/s
+tr_wikipedia.txt N 1048576 | zstd19 321086 e 3.54 d 821 | cm7 309477 e 0.970 d 0.950 | cmx 245230 e 0.489 d 0.476 MB/s
+log_OpenSSH.log N 225216 | zstd19 10854 e 1.71 d 2326 | cm7 13075 e 1.421 d 1.300 | cmx 4320 e 0.602 d 0.596 MB/s

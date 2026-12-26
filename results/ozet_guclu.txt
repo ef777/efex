@@ -1,0 +1,3 @@
+md_tekil 139 ham=3067214 zstd19=1005970 brotli11=906887 xz9e=997336 ppmd_o6=847574 zpaq_m5=964710 kanzi_l9=881108 EFEX=836429  | zstd19:16.9% brotli11:7.8% xz9e:16.1% ppmd_o6:1.3% zpaq_m5:13.3% kanzi_l9:5.1%
+md_birlesik 5 ham=5050752 zstd19=1122188 brotli11=1069691 xz9e=1091692 ppmd_o6=1025989 zpaq_m5=870683 kanzi_l9=900237 EFEX=846766  | zstd19:24.5% brotli11:20.8% xz9e:22.4% ppmd_o6:17.5% zpaq_m5:2.7% kanzi_l9:5.9%
+diger 14 ham=12318519 zstd19=2980901 brotli11=2759113 xz9e=2722856 ppmd_o6=2516183 zpaq_m5=2167612 kanzi_l9=2181879 EFEX=2114943  | zstd19:29.1% brotli11:23.3% xz9e:22.3% ppmd_o6:15.9% zpaq_m5:2.4% kanzi_l9:3.1%

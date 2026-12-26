@@ -1,0 +1,17 @@
+n 600 ham 22933 ham+kip 23533
+brotli-11 + 1 bayt 23384
+zstd-19 sozluk 16K egitilmis, magicless + 3 bayt 18921
+zstd-19 sozluk 16K ham-icerik, magicless + 3 bayt 21013
+zstd-19 sozluk 64K egitilmis, magicless + 3 bayt 17711
+zstd-19 sozluk 64K ham-icerik, magicless + 3 bayt 19431
+zstd-19 sozluk 256K egitilmis, magicless + 3 bayt 16809
+zstd-19 sozluk 256K ham-icerik, magicless + 3 bayt 18174
+ALAN DISI
+n 679 ham 54962 ham+kip 55641
+brotli-11 + 1 bayt 49645
+zstd-19 sozluk 16K egitilmis, magicless + 3 bayt 39801
+zstd-19 sozluk 16K ham-icerik, magicless + 3 bayt 46028
+zstd-19 sozluk 64K egitilmis, magicless + 3 bayt 38274
+zstd-19 sozluk 64K ham-icerik, magicless + 3 bayt 44011
+zstd-19 sozluk 256K egitilmis, magicless + 3 bayt 36713
+zstd-19 sozluk 256K ham-icerik, magicless + 3 bayt 41631

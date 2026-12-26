@@ -1,0 +1,10 @@
+@echo off
+rem Windows build with MSVC. Output: build\efex.exe
+call "%ProgramFiles(x86)%\Microsoft Visual Studio\2019\BuildTools\VC\Auxiliary\Build\vcvars64.bat" >nul || exit /b 1
+cd /d "%~dp0"
+if not exist build\win mkdir build\win
+set Z=third_party\zstd-1.5.7\lib
+set ZS=%Z%\common\*.c %Z%\compress\*.c %Z%\decompress\*.c %Z%\dictBuilder\*.c
+if not exist build\win\zstd.lib ( cl /nologo /O2 /MP4 /W0 /c /DZSTD_DISABLE_ASM /Fobuild\win\ %ZS% >nul && lib /nologo /out:build\win\zstd.lib build\win\*.obj || exit /b 1 )
+cl /nologo /std:c++latest /utf-8 /O2 /arch:AVX2 /EHsc /W3 /D_CRT_SECURE_NO_WARNINGS /I%Z% src\efex.cpp build\win\zstd.lib /Fobuild\ /Febuild\efex.exe || exit /b 1
+cl /nologo /std:c++latest /utf-8 /O2 /arch:AVX2 /EHsc /W3 /D_CRT_SECURE_NO_WARNINGS /I%Z% tests\selftest.cpp build\win\zstd.lib /Fobuild\ /Febuild\selftest.exe || exit /b 1

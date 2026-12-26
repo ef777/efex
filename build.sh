@@ -1,0 +1,14 @@
+#!/bin/bash
+# Linux/WSL build. Needs only g++ and third_party/zstd-1.5.7.
+set -e; cd "$(dirname "$0")"; mkdir -p build; Z=third_party/zstd-1.5.7/lib
+F="-std=c++20 -O3 -mavx2 -Wall -Wextra -Wno-misleading-indentation -Wno-missing-field-initializers -pthread"
+if [ ! -d third_party/zstd-1.5.7 ]; then   # fetch and verify zstd 1.5.7 (BSD)
+  mkdir -p third_party && curl -sSL -o third_party/zstd.tgz https://github.com/facebook/zstd/releases/download/v1.5.7/zstd-1.5.7.tar.gz
+  echo "eb33e51f49a15e023950cd7825ca74a4a2b43db8354825ac24fc1b7ee09e6fa3  third_party/zstd.tgz" | sha256sum -c - && tar xzf third_party/zstd.tgz -C third_party 2>/dev/null || true
+fi
+[ -f $Z/libzstd.a ] || make -s -j4 -C $Z libzstd.a
+g++ $F src/lab.cpp -o build/lab &
+g++ $F -I$Z src/efex.cpp $Z/libzstd.a -o build/efex &
+g++ $F -I$Z src/rivals.cpp $Z/libzstd.a -o build/rivals &
+g++ $F -I$Z src/msgbench.cpp $Z/libzstd.a -o build/msgbench &
+wait

@@ -1,0 +1,69 @@
+# EFEX 3.1 — Çalışan sistem ve ölçüm eki
+
+27 Aralık 2026 · 3.0-rc0 belgesinin devamı. Aksi yazılmadıkça sayılar i7-8650U dizüstünde, WSL/GCC 13 ile **ölçüldü**.
+
+## 1. Sonuç
+
+| Ayrılmış test kümesi | En iyi klasik | EFEX 3.1 | Fark |
+|---|---:|---:|---:|
+| 14 dosya (log, CSV, Silesia, Türkçe), dosya başına en iyi zstd-19 / Brotli-11 / xz-9e | 2.708.821 | 2.114.943 | **−%21,9** |
+| 170 küçük Türkçe belge, modelsiz | belge başına en iyi | 507.302 | −%8,9 (%95 GA 6,7…10,5) |
+| 170 küçük Türkçe belge, 72,6 KB'lık kurulu modelle | belge başına en iyi | 382.331 | **−%31,3** (GA 30,6…32,0) |
+| Aynı belgeler, zstd-19 + **aynı** 256 KB metin sözlük | 493.195 | 382.331 | −%22,5 (GA 21,9…23,0) |
+| 600 kısa mesaj, 256 KB model / eğitilmiş 256 KB zstd sözlüğü | 16.809 | 7.833 | **−%53,4** |
+| 679 alan dışı cümle, aynı kıyas | 36.713 | 23.170 | −%36,9 |
+
+EFEX2_MIMARI.md: 25.636 → **22.830** bayt, modelle 20.931. Kurulu modelin boyutu bu satırlara dahil değil (§5). Alan dışı cümlelerde genel metin karışımlı `mix_256k` modeli 21.155 bayt verdi; zstd sözlüğü o karışımla eğitilmediği için tabloya konmadı.
+
+**Bedel.** Çözme yaklaşık 0,5 MB/sn, zstd 600–2.300 MB/sn. CM7 aynı makinede 0,6–1,3 MB/sn. 1 MiB dosya açılırken süreç belleği 76 MB. CMX sık açılan dosya için değil, arşiv ve dar bant içindir.
+
+## 2. Ne eklendi
+
+- **CMX (kodek 5).** 11 bağlam: derece 1, 2, 3, 4, 6; kelime ve kelime çifti (Türkçe `İ/i`, `I/ı` katlamalı); üst satırdaki alan; sütun + alan öneki; eşleşme modelinin beklediği bayt; seyrek bağlam. Her bağlam hem bit geçmişinden hem doğrudan sayaçtan tahmin verir. Üç ağırlık kümesi, ikinci katman karıştırıcı ve SSE. Kayan nokta ve GMP yok.
+- **Kayıt boyu.** Kodlayıcı ikili veride satır uzunluğunu bulup yüke 2 baytla yazar. `sao` dev dosyasında 662.885 → 559.963 bayt.
+- **Kodek 6/7** D1/D2 + CMX. **Kodek 8** kurulu Türkçe metinle başlatılmış CMX. Yük, metnin CRC-32'sini taşır; model yoksa veya farklıysa dosya reddedilir.
+- **Kap revizyonu 2.** Başlık ve dizin 3.0 ile aynı; 5–8 kodekleri ve en çok 16 MiB parça. Revizyon 1 okunur ve bayt bayt aynı yazılır.
+- **Mesaj kipi 3.** `03 ‖ model_id:u16le ‖ uzunluk varint ‖ yük`. Her mesaj aynı değişmez modelden başlar; kayıp veya sıra değişimi sonrakileri etkilemez. Kitaplık düzeyindedir, CLI komutu yok.
+- **Sınırlı okuyucu.** CRC, ofset, parça boyu, zstd penceresi, LEB128 ve kanonik sonlandırma denetlenir.
+
+## 3. Doğrulama
+
+| Kontrol | Sonuç |
+|---|---|
+| 3.0 Python referansıyla rev1 karşılaştırması | 9 girdinin 9'u bayt bayt aynı, §1'deki boyutlar yeniden üretildi |
+| Öz sınama (kesme, bit bozma, sınırlar, mesaj sırası) | 26.638 denetim, 0 hata; bir bölümü ASan + UBSan ile |
+| GCC x86-64, MSVC x86-64, Clang ARM64 (QEMU) | Aynı tablo özetleri ve altın vektörler |
+
+CMX altın vektörleri (uzunluk, CRC-32): boş `2, 41d912ff` · `abc` `5, 81f629ee` · `ff` `3, ff41d912` · 0…255 `253, 3f1314d7`.
+
+Testlerin yakaladığı ve düzeltilen hatalar: model kopyasında eski tabloyu gösteren işaretçiler; CMX'in sona eklenen fazladan `00` baytını kabul etmesi.
+
+## 4. Olumsuz ve düzeltici bulgular
+
+1. **Ünlü uyumu bağlamı neredeyse işe yaramıyor.** Son arka-/ön-ünlü sınıfı ve ünsüz benzeşmesiyle soyutlanmış ek bağlamının dört biçimi Türkçe dev metinlerinde %0,1–0,2 kazandırdı. Eşik %2 idi, çıkarıldı. Derece ve kelime bağlamları bu bilgiyi zaten taşıyor. Bu, sözlüklü tam EKİN çözümleyicisinin sınandığı anlamına gelmez.
+2. **Çınar-Z3 şimdilik yapılmamalı.** Z3'ten güçlü sayılabilecek 17.311 parametreli kayan noktalı GRU, modelsiz CMX'e %4,4 ekledi; fakat 21 KB'lık sıkıştırılmış metin modeli tek başına %6,8 verdi. Metin modelinin üstüne GRU katkısı %1,3, 200 bin parametreyle %2,4 — ikisi de %3 hedefinin altında. Sınır: tek tohum, CPU'da 5 dakika eğitim. Uzun GPU eğitimi sonucu değiştirebilir.
+3. **Seçici testte hata yaptı.** Donmuş koşuda zstd ölçümüne güvenip CMX'i denemediği için OpenSSH 6.745, `num_power` 63.199 bayt çıktı. Artık CMX hep deneniyor: 4.376 ve 49.002. Bu düzeltme test sonuçları görüldükten sonra yapıldı. Düzeltmeden önceki toplam 2.131.509 bayt (−%21,3). `results/donmus_ozetler.txt` düzeltmeden önceki, `son_ozetler.txt` sonraki kaynaktır.
+4. **D1/D2 gerçek kayıtlarda CMX'i geçemedi.** Tam aramada hiçbir gerçek dosyada kodek 6/7 kazanmadı. Yalnız hızlı profilde ve çok düzenli sayaçlarda anlamlı.
+5. **Modelsiz küçük dosyada Brotli güçlü.** 100 Vikipedi belgesinde fark %1,7, güven aralığı −1,7…4,7; yani üstünlük kanıtlanmadı. 170 belgenin 95'inde en iyi klasik öndeydi. 56 baytlık başlık + dizin ve Brotli'nin yerleşik sözlüğü etkili.
+
+## 5. Kurulu modelin gerçek maliyeti
+
+| Model | Paket | Mesaj toplamı (600) | Ham iletiye göre başa baş |
+|---|---:|---:|---:|
+| `tr_mesaj_64k` | 18.764 | 8.720 | ≈ 760 mesaj |
+| `tr_mesaj_256k` | 63.264 | 7.833 | ≈ 2.420 mesaj |
+
+Modeller herkese açık Vikipedi, Vikikaynak ve Tatoeba metninden parçalardır. Dağıtmadan önce CC BY-SA ve CC BY atıf koşullarını karşıla.
+
+## 6. Sınırlar
+
+- Mesaj kümesi Tatoeba çeviri cümleleridir; kısa ve kalıplaşmıştır. Gerçek sohbet veya saha iletisi değildir. Alan dışı sonuç daha temkinli göstergedir.
+- Eğitim/test ayrımı başlık ailesine göredir; aynı yazar iki tarafta da bulunabilir. Silesia ve `num_power` 1 MiB dilimle ölçüldü.
+- paq8, cmix veya zpaq ile karşılaştırma yapılmadı. CMX bu ailenin bilinen tekniklerini kullanır; yenilik veya rekor iddiası yok.
+- Şifreleme, age, Flutter ve gerçek ARM/ESP32 cihaz ölçümü yapılmadı. Kısa fuzz var, 24 saatlik fuzz yok. Kanal gizliliği için 3.0 §9 kuralları aynen geçerli.
+
+## 7. Sonraki adım önerisi
+
+1. Gerçek saha kaydı ve izinli mesaj örnekleriyle model üretip aynı testi yinele.
+2. Tek parçalı dosyalar için kısa başlık (dizinsiz tür); küçük dosyada 23 bayt kazandırır.
+3. Hız: bağlam başına bellek erişimini azaltan sürüm, ardından bağımsız parçalarla paralel çözme.

@@ -1,0 +1,4 @@
+log_Android.log 279076 9388 5 4.892 1.089 5 ok
+log_OpenSSH.log 225216 4376 5 3.602 0.688 5 ok
+log_Zookeeper.log 279891 8506 5 2.516 0.929 4 ok
+num_power.csv 1048576 49002 5 13.172 3.088 5 ok
