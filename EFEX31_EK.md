@@ -62,7 +62,17 @@ Modeller herkese açık Vikipedi, Vikikaynak ve Tatoeba metninden parçalardır.
 - paq8, cmix veya zpaq ile karşılaştırma yapılmadı. CMX bu ailenin bilinen tekniklerini kullanır; yenilik veya rekor iddiası yok.
 - Şifreleme, age, Flutter ve gerçek ARM/ESP32 cihaz ölçümü yapılmadı. Kısa fuzz var, 24 saatlik fuzz yok. Kanal gizliliği için 3.0 §9 kuralları aynen geçerli.
 
-## 7. Sonraki adım önerisi
+## 7. Gece çalışması: eklenenler ve olumsuz bulgular
+
+- **age v1 şifreleme** (`src/age.hpp`, libsodium): 92/92 C2SP vektörü; resmî age 1.4 ile anahtar ve parolada iki yönlü uyum. Hibrit ML-KEM anahtarları ve armor yok.
+- **Kodek 9, CMX-hızlı:** 6 bağlam, tek ağırlık kümesi. Ayar kümesinde 2,0–2,2 kat hızlı; boyut tr_wikipedia'da +%2,5, birleşik Markdown'da +%11.
+- **Markdown bağlamı:** CMX yükünün bayrak biti 11 ile açılır; bayrak 0 olan 3.1 dosyaları aynen çözülür. Küçük Markdown dosyalarında %0,5, toplamda %0,15 kazanç.
+- **Ayrılmış Markdown testi** (139 dosya + 5 birleşik depo, 3.1 kodu dondurulmuşken): PPMd'ye göre −%1,3, zpaq -m5'e göre −%2,7; 139 dosyanın 62'sinde tek başına en iyi.
+- **Olumsuz: uzun eşleşme kısayolu.** 16+ baytlık eşleşmede bağlamları atlayıp yalnız eşleşmeyle kodlamak loglarda boyutu %18–100 büyüttü (eşik 16–48). Kaldırıldı.
+- **Olumsuz: bir bit önceden bellek çağırma.** Gürültü içinde fark yok; kaldırıldı. Darboğaz bellek değil hesaplama: 6 bağlamla bile bit başına ~300 döngü, lpaq ile aynı düzey.
+- **Olumsuz: parçalara bölüp paralel açma (1 MiB içinde).** 256 KiB parçada 4 çekirdekle 2,4 kat hız, ama boyut +%9. Varsayılan yalnız 1 MiB üstünü böler.
+
+## 8. Sonraki adım önerisi
 
 1. Gerçek saha kaydı ve izinli mesaj örnekleriyle model üretip aynı testi yinele.
 2. Tek parçalı dosyalar için kısa başlık (dizinsiz tür); küçük dosyada 23 bayt kazandırır.

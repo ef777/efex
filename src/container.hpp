@@ -15,7 +15,7 @@ inline u32 crc32(const u8* p, size_t n) { static const auto t = [] { std::vector
     u32 c = 0xffffffffu; for (size_t i = 0; i < n; i++) c = t[(c ^ p[i]) & 255] ^ (c >> 8); return ~c; }
 inline u32 crc32(const Bytes& b) { return crc32(b.data(), b.size()); }
 struct Limits { u64 max_output = u64(1) << 30; u64 max_index = 1 << 20; u64 max_window = 8 << 20; unsigned threads = 4; const Bytes* prior = nullptr; };
-enum Codec : u8 { RAW, ZSTD, D1Z, D2Z, CM7, CMX, D1X, D2X, CMXP, NCODEC };
+enum Codec : u8 { RAW, ZSTD, D1Z, D2Z, CM7, CMX, D1X, D2X, CMXP, CMXF, NCODEC };
 constexpr size_t GRID = 65536, PART1 = size_t(1) << 20, PART2 = size_t(1) << 24;
 
 inline Bytes zc(const Bytes& x, int level = 19) { Bytes y(ZSTD_compressBound(x.size())); size_t n = ZSTD_compress(y.data(), y.size(), x.data(), x.size(), level); if (ZSTD_isError(n)) throw Error("zstd encode"); y.resize(n); return y; }
@@ -35,12 +35,12 @@ inline Bytes prior_decode(const Bytes* t, const u8* d, size_t len, size_t n) { i
     auto m = std::make_unique<Model>(t->size() + n, Model::pick_bits(t->size() + n)); model_train(*m, t->data(), t->size()); return decode_with(*m, d + 4, len - 4, n); }
 inline Bytes encode_part(Codec c, const Bytes& x) { switch (c) {
     case RAW: return x; case ZSTD: return zc(x); case D1Z: return zc(num_forward(x, 1)); case D2Z: return zc(num_forward(x, 2));
-    case CM7: return cm7<true>(x.data(), x.size(), x.size()); case CMX: return cmx_encode(x);
+    case CM7: return cm7<true>(x.data(), x.size(), x.size()); case CMX: return cmx_encode(x); case CMXF: return cmx_encode<ModelFast>(x);
     default: { Bytes t = num_forward(x, c == D1X ? 1 : 2), o; for (int k = 0; k < 4; k++) o.push_back(u8(t.size() >> (8 * k))); Bytes y = cmx_encode(t); o.insert(o.end(), y.begin(), y.end()); return o; } } }
 inline Bytes decode_part(u8 c, const u8* d, size_t len, size_t n, const Limits& L) { const u64 mid = 4 + 7 * u64(n); switch (c) {
     case RAW: if (len != n) throw Error("raw: length"); return Bytes(d, d + len);
     case ZSTD: return zd(d, len, n, L, true); case D1Z: case D2Z: return num_inverse(zd(d, len, mid, L, false), c - 1, n);
-    case CM7: return cm7<false>(d, len, n); case CMX: return cmx_decode(d, len, n);
+    case CM7: return cm7<false>(d, len, n); case CMX: return cmx_decode(d, len, n); case CMXF: return cmx_decode<ModelFast>(d, len, n);
     case D1X: case D2X: { if (len < 4) throw Error("dx: short"); u64 t = u64(d[0]) | u64(d[1]) << 8 | u64(d[2]) << 16 | u64(d[3]) << 24; if (t > mid) throw Error("dx: length"); return num_inverse(cmx_decode(d + 4, len - 4, size_t(t)), c == D1X ? 1 : 2, n); }
     case CMXP: return prior_decode(L.prior, d, len, n);
     default: throw Error("unknown codec"); } }
@@ -75,7 +75,7 @@ inline Bytes unpack(const u8* p, size_t n, const Limits& L = {}) { Parsed f = pa
     else { std::vector<Bytes> o(f.rows.size()); parallel(o.size(), L.threads, [&](size_t i) { o[i] = unpack_part(f, i, L); }); x.reserve(size_t(f.raw)); for (auto& b : o) x.insert(x.end(), b.begin(), b.end()); }
     if (x.size() != f.raw || crc32(x) != f.crc) throw Error("file: length or crc"); return x; }
 
-struct Options { int rev = 2; bool archive = true; bool full = false; bool exact = false; unsigned threads = 4; const Bytes* prior = nullptr; };
+struct Options { int rev = 2; bool archive = true; bool full = false; bool exact = false; bool mid = false; unsigned threads = 4; const Bytes* prior = nullptr; size_t part = PART1; };
 struct Report { int kind = 0; size_t parts = 0; std::string codecs; size_t tried = 0; };
 struct Cand { Codec c; Bytes y; };
 // Selector: zstd-1 probes on the plain and delta streams decide which CMX candidates are worth running.
@@ -83,6 +83,7 @@ inline Cand best_part(const Bytes& x, const Options& o, std::atomic<size_t>& tri
     Cand b{RAW, x}; auto offer = [&](Codec c) { tried++; Bytes y = encode_part(c, x); if (y.size() < b.y.size()) b = {c, std::move(y)}; };
     for (Codec c : {ZSTD, D1Z, D2Z}) offer(c);
     if (!o.archive) return b;
+    if (o.mid) { offer(CMXF); return b; }  // balanced profile: the six-context model only
     const bool primed = o.prior && x.size() <= PART1;
     auto offer_prior = [&] { if (!primed) return; tried++; Bytes y = prior_encode(*o.prior, x); if (y.size() < b.y.size()) b = {CMXP, std::move(y)}; };
     if (o.full) { for (Codec c : {CMX, D1X, D2X}) offer(c); offer_prior(); return b; }
@@ -115,9 +116,10 @@ inline Bytes pack(const Bytes& x, const Options& o = {}, Report* rep = nullptr) 
     }
     if (o.rev == 1) { if (o.archive && N <= 2 * GRID) { std::vector<Cand> c{{CM7, encode_part(CM7, x)}}; emit({{0, N}}, c); } }
     else {
-        const size_t big = o.archive ? PART2 : PART1; Plan uni; for (size_t a = 0; a < N; a += big) uni.push_back({a, std::min(N, a + big)});
+        const size_t big = o.archive ? o.part : PART1; Plan uni; for (size_t a = 0; a < N; a += big) uni.push_back({a, std::min(N, a + big)});
         // merge neighbouring cuts whose data prefers the same family, so CMX keeps its learned state
-        Plan merged; std::vector<int> fam; for (auto g : cuts) { Bytes v = slice(g.first, g.second); size_t z = zc(v, 3).size(), d = zc(num_forward(v, 1), 3).size(); int f = std::min(z, d) * 100 > v.size() * 99 ? 0 : d * 100 < z * 90 ? 2 : 1;
+        Plan capped; for (auto g : cuts) for (size_t a = g.first; a < g.second; a += big) capped.push_back({a, std::min(g.second, a + big)});  // parts never exceed the profile size
+        Plan merged; std::vector<int> fam; for (auto g : capped) { Bytes v = slice(g.first, g.second); size_t z = zc(v, 3).size(), d = zc(num_forward(v, 1), 3).size(); int f = std::min(z, d) * 100 > v.size() * 99 ? 0 : d * 100 < z * 90 ? 2 : 1;
             if (!fam.empty() && fam.back() == f && g.second - merged.back().first <= big) merged.back().second = g.second; else { merged.push_back(g); fam.push_back(f); } }
         std::vector<Plan> plans{uni}; if (!merged.empty() && merged != uni) plans.push_back(merged);
         for (auto& pl : plans) { std::vector<Cand> c(pl.size()); parallel(pl.size(), o.threads, [&](size_t i) { c[i] = best_part(slice(pl[i].first, pl[i].second), o, tried); }); emit(pl, c); }

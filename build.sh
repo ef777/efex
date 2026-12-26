@@ -8,7 +8,9 @@ if [ ! -d third_party/zstd-1.5.7 ]; then   # fetch and verify zstd 1.5.7 (BSD)
 fi
 [ -f $Z/libzstd.a ] || make -s -j4 -C $Z libzstd.a
 g++ $F src/lab.cpp -o build/lab &
-g++ $F -I$Z src/efex.cpp $Z/libzstd.a -o build/efex &
+S=third_party/libsodium-stable/inst; AGE=""
+[ -f $S/lib/libsodium.a ] && AGE="-DEFEX_AGE -I$S/include $S/lib/libsodium.a" || echo "libsodium yok: sifreleme olmadan derleniyor (bash tests/get_sodium.sh)"
+g++ $F -I$Z src/efex.cpp $Z/libzstd.a $AGE -o build/efex &
 g++ $F -I$Z src/rivals.cpp $Z/libzstd.a -o build/rivals &
 g++ $F -I$Z src/msgbench.cpp $Z/libzstd.a -o build/msgbench &
 wait

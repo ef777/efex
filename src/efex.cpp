@@ -1,25 +1,73 @@
-// efex: command line tool for EFX3 files.
+// efex: command line tool for EFX3 files, optionally inside an age v1 encrypted file.
 #include "container.hpp"
+#ifdef EFEX_AGE
+#include "age.hpp"
+#endif
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#ifdef _WIN32
+#include <conio.h>
+#else
+#include <termios.h>
+#include <unistd.h>
+#endif
 using namespace efex; namespace fs = std::filesystem;
 static Bytes load(const std::string& p) { std::ifstream f(p, std::ios::binary); if (!f || fs::is_directory(p)) throw Error("cannot read " + p); return Bytes((std::istreambuf_iterator<char>(f)), {}); }
 static void save(const std::string& p, const Bytes& b, bool force) { // publish only complete files
     if (fs::exists(p) && !force) throw Error("output exists (use -f): " + p); std::string t = p + ".efextmp"; { std::ofstream f(t, std::ios::binary); f.write((const char*)b.data(), std::streamsize(b.size())); f.close(); if (!f) { fs::remove(t); throw Error("write failed"); } } fs::rename(t, p); }
-static int usage() { std::cerr << "efex c [-fast|-full|-rev1|-exact] [-m model.efx] [-j N] [-f] in out\nefex d [-m model.efx] [-j N] [-f] in out\nefex t file...     (verify)\nefex l file        (list parts)\nefex b file...     (benchmark, no output)\n"; return 2; }
+static int usage() { std::cerr <<
+    "efex c [-fast|-mid|-full|-solid|-rev1|-exact] [-m model.efx] [-j N] [-f] [-r age1...] [-R recipients.txt] [-p] in out\n"
+    "efex d [-m model.efx] [-j N] [-f] [-i identity.txt] [-p] in out\n"
+    "efex keygen identity.txt         (X25519 key; prints the public key)\n"
+    "efex t file... | efex l file | efex b file...\n"
+    "-mid: six-context model, about twice as fast. -solid: one CMX part up to 16 MiB (default 1 MiB parts decode in parallel).\n"
+    "-p reads the passphrase from EFEX_PASSPHRASE or asks on the terminal. Encrypted output is a standard age v1 file.\n"; return 2; }
+static std::string ask_passphrase(const char* prompt) {
+    if (const char* e = getenv("EFEX_PASSPHRASE")) return e;
+    std::string s; std::cerr << prompt << std::flush;
+#ifdef _WIN32
+    for (int ch; (ch = _getch()) != '\r' && ch != '\n';) { if (ch == 3) throw Error("cancelled"); if (ch == 8) { if (!s.empty()) s.pop_back(); } else s += char(ch); }
+#else
+    termios old{}; const bool tty = tcgetattr(STDIN_FILENO, &old) == 0; if (tty) { termios t = old; t.c_lflag &= ~tcflag_t(ECHO); tcsetattr(STDIN_FILENO, TCSANOW, &t); }
+    std::getline(std::cin, s); if (tty) tcsetattr(STDIN_FILENO, TCSANOW, &old);
+#endif
+    std::cerr << "\n"; if (s.empty()) throw Error("empty passphrase"); return s; }
+static std::vector<std::string> key_lines(const std::string& p) { std::vector<std::string> o; std::string t; std::ifstream f(p); if (!f) throw Error("cannot read " + p);
+    while (std::getline(f, t)) { while (!t.empty() && (t.back() == '\r' || t.back() == ' ')) t.pop_back(); if (!t.empty() && t[0] != '#') o.push_back(t); } return o; }
+
 int main(int c, char** v) { try {
-    if (c < 3) return usage(); std::string cmd = v[1]; Options o; Limits L; bool force = false; Bytes prior; std::vector<std::string> a;
-    for (int i = 2; i < c; i++) { std::string s = v[i]; if (s == "-fast") o.archive = false; else if (s == "-full") o.full = true; else if (s == "-rev1") o.rev = 1, o.exact = true; else if (s == "-exact") o.exact = true; else if (s == "-f") force = true; else if (s == "-m" && i + 1 < c) { // text, or the same text stored as EFX3
-            prior = load(v[++i]); if (prior.size() > 4 && !memcmp(prior.data(), "EFX3", 4)) prior = unpack(prior.data(), prior.size()); if (prior.empty() || prior.size() > PRIOR_MAX) throw Error("model size"); o.prior = L.prior = &prior; } else if (s == "-j" && i + 1 < c) o.threads = L.threads = unsigned(std::max(1, atoi(v[++i]))); else a.push_back(s); }
+    if (c < 3) return usage(); std::string cmd = v[1]; Options o; Limits L; bool force = false, pass = false; Bytes prior; std::vector<std::string> a, rec, ids;
+    for (int i = 2; i < c; i++) { std::string s = v[i]; const bool more = i + 1 < c;
+        if (s == "-fast") o.archive = false; else if (s == "-mid") o.mid = true; else if (s == "-solid") o.part = PART2; else if (s == "-part" && more) o.part = size_t(std::clamp(atoi(v[++i]), 64, 16384)) * 1024 / GRID * GRID; else if (s == "-full") o.full = true; else if (s == "-rev1") o.rev = 1, o.exact = true; else if (s == "-exact") o.exact = true; else if (s == "-f") force = true;
+        else if (s == "-m" && more) { prior = load(v[++i]); if (prior.size() > 4 && !memcmp(prior.data(), "EFX3", 4)) prior = unpack(prior.data(), prior.size()); if (prior.empty() || prior.size() > PRIOR_MAX) throw Error("model size"); o.prior = L.prior = &prior; }
+        else if (s == "-j" && more) o.threads = L.threads = unsigned(std::max(1, atoi(v[++i])));
+        else if (s == "-r" && more) rec.push_back(v[++i]); else if (s == "-R" && more) { for (auto& k : key_lines(v[++i])) rec.push_back(k); }
+        else if (s == "-i" && more) { for (auto& k : key_lines(v[++i])) ids.push_back(k); } else if (s == "-p") pass = true; else a.push_back(s); }
     auto now = [] { return std::chrono::steady_clock::now(); }; auto sec = [](auto d) { return std::chrono::duration<double>(d).count(); };
-    if (cmd == "c" && a.size() == 2) { Bytes x = load(a[0]); Report r; Bytes y = pack(x, o, &r); if (unpack(y.data(), y.size(), L) != x) throw Error("self check failed"); save(a[1], y, force); std::cout << x.size() << " -> " << y.size() << " kind " << r.kind << " codecs " << r.codecs << "\n"; return 0; }
-    if (cmd == "d" && a.size() == 2) { Bytes y = load(a[0]); save(a[1], unpack(y.data(), y.size(), L), force); return 0; }
-    if (cmd == "t") { for (auto& f : a) { Bytes y = load(f); std::cout << f << " OK " << unpack(y.data(), y.size(), L).size() << "\n"; } return 0; }
-    if (cmd == "l" && a.size() == 1) { Bytes y = load(a[0]); Parsed p = parse(y.data(), y.size(), L); std::cout << "rev " << p.rev << " kind " << p.kind << " raw " << p.raw << "\n"; for (auto& r : p.rows) std::cout << r.off << " " << r.poff << " codec " << int(r.codec) << "\n"; return 0; }
+#ifdef EFEX_AGE
+    auto seal = [&](const Bytes& y) { if (rec.empty() && !pass) return y; std::vector<Bytes> to; for (auto& r : rec) to.push_back(age::parse_recipient(r));
+        std::string p; if (pass) { if (!rec.empty()) throw Error("use -p or -r, not both"); p = ask_passphrase("Parola: "); if (!getenv("EFEX_PASSPHRASE") && ask_passphrase("Parola (tekrar): ") != p) throw Error("passphrases differ"); }
+        return age::encrypt(y, to, pass ? &p : nullptr); };
+    auto unseal = [&](const Bytes& y) { if (!age::is_age(y)) return y; std::vector<age::X25519> k; for (auto& s : ids) k.push_back(age::parse_identity(s)); std::string p; if (pass) p = ask_passphrase("Parola: ");
+        if (k.empty() && !pass) throw Error("encrypted file: give -i identity.txt or -p"); return age::decrypt(y, k, pass ? &p : nullptr); };
+    if (cmd == "keygen" && a.size() == 1) { auto k = age::keygen(); std::string pub = age::public_string(k.pub);
+        Bytes t; std::string s = "# efex/age X25519 identity\n# public key: " + pub + "\n" + age::secret_string(k.sec) + "\n"; t.assign(s.begin(), s.end()); save(a[0], t, force);
+        std::error_code ec; fs::permissions(a[0], fs::perms::owner_read | fs::perms::owner_write, ec); std::cout << pub << "\n"; return 0; }
+    if (cmd == "ae" && a.size() == 2) { save(a[1], seal(load(a[0])), force); return 0; }   // plain age encrypt / decrypt, for interop tests
+    if (cmd == "ad" && a.size() == 2) { Bytes y = load(a[0]); if (!age::is_age(y)) throw Error("not an age file"); save(a[1], unseal(y), force); return 0; }
+#else
+    if (!rec.empty() || pass || !ids.empty()) throw Error("this build has no encryption (build with libsodium)");
+    auto seal = [](const Bytes& y) { return y; }; auto unseal = [](const Bytes& y) { if (y.size() > 21 && !memcmp(y.data(), "age-encryption.org/v1", 21)) throw Error("encrypted file: this build has no encryption"); return y; };
+#endif
+    if (cmd == "c" && a.size() == 2) { Bytes x = load(a[0]); Report r; Bytes y = pack(x, o, &r); if (unpack(y.data(), y.size(), L) != x) throw Error("self check failed"); Bytes z = seal(y); save(a[1], z, force);
+        std::cout << x.size() << " -> " << z.size() << " kind " << r.kind << " codecs " << r.codecs << (z.size() != y.size() ? " (age)" : "") << "\n"; return 0; }
+    if (cmd == "d" && a.size() == 2) { Bytes y = unseal(load(a[0])); save(a[1], unpack(y.data(), y.size(), L), force); return 0; }
+    if (cmd == "t") { for (auto& f : a) { Bytes y = unseal(load(f)); std::cout << f << " OK " << unpack(y.data(), y.size(), L).size() << "\n"; } return 0; }
+    if (cmd == "l" && a.size() == 1) { Bytes y = unseal(load(a[0])); Parsed p = parse(y.data(), y.size(), L); std::cout << "rev " << p.rev << " kind " << p.kind << " raw " << p.raw << "\n"; for (auto& r : p.rows) std::cout << r.off << " " << r.poff << " codec " << int(r.codec) << "\n"; return 0; }
     if (cmd == "b") { for (auto& f : a) { Bytes x = load(f); Report r; auto t0 = now(); Bytes y = pack(x, o, &r); auto t1 = now(); bool ok = unpack(y.data(), y.size(), L) == x; auto t2 = now();
         printf("%s %zu %zu %s %.3f %.3f %zu %s\n", f.substr(f.find_last_of("/\\") + 1).c_str(), x.size(), y.size(), r.kind == 2 ? r.codecs.c_str() : r.kind ? "Z" : "R", sec(t1 - t0), sec(t2 - t1), r.tried, ok ? "ok" : "FAIL"); fflush(stdout); if (!ok) return 1; } return 0; }
     return usage(); } catch (const std::exception& e) { std::cerr << "efex: " << e.what() << "\n"; return 1; } }

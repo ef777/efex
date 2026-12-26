@@ -4,7 +4,7 @@
 
 EFEX, kayıpsız bir sıkıştırıcıdır. Çekirdeği bağlam karıştırmaya (context mixing) dayanır. Yalnız tamsayı kullanır, C++20 ile yazıldı ve CPU'da çalışır. Türkçe metinler, Markdown belgeleri, log ve CSV gibi kayıt verileri için tasarlandı. Hedefi en küçük çıktıdır; hız ikinci plandadır.
 
-> **Durum: araştırma prototipi (sürüm 3.1).** Sıkıştırma oranında ölçtüğümüz bütün rakiplerin önünde, ama güçlü bağlam karıştırıcılara karşı fark küçük. Hızda çok geride: açma yaklaşık 0,5 MB/sn, zstd'de yüzlerce MB/sn. Şifreleme henüz yok. Dosya biçimi değişebilir.
+> **Durum: araştırma prototipi (sürüm 3.1).** Sıkıştırma oranında ölçtüğümüz bütün rakiplerin önünde, ama güçlü bağlam karıştırıcılara karşı fark küçük. Hızda çok geride: açma yaklaşık 0,5 MB/sn (`-mid` ile yaklaşık 1 MB/sn), zstd'de yüzlerce MB/sn. Şifreleme standart **age v1** biçimindedir ve resmî age 1.4 ile iki yönde uyumludur. Dosya biçimi değişebilir.
 
 ## Sonuçlar
 
@@ -38,11 +38,14 @@ Kurulu bir Türkçe modelle (`-m`), kısa belge ve mesajlarda kazanç büyüyor.
 - **Bağımsız mesaj kipi:** her mesaj aynı değişmez modelden başlar. Bir mesajın kaybolması veya sıranın değişmesi diğerlerini bozmaz.
 - **Güvenli okuyucu:** CRC, ofset, pencere ve kanonik sonlandırma denetlenir. Testlerde bozuk dosyalar ya reddedildi ya da yine doğru çıktı verdi.
 - **EFEX 3.0 uyumu:** `-rev1` ile üretilen dosyalar, 3.0 Python referansıyla bayt bayt aynıdır.
+- **Şifreleme:** sıkıştırılmış dosya, standart bir age v1 dosyasının içine konur. Kendi kripto tasarımı yoktur: libsodium üzerinde X25519 anahtar ve scrypt parola kullanılır. 92 resmî C2SP test vektörü geçti. Resmî `age` ile her iki yönde açılıyor; yanlış anahtar, yanlış parola ve bozuk dosya reddediliyor.
+- **Profiller:** `-mid` 6 bağlamlı modeldir (kodek 9); yaklaşık 2 kat hızlıdır, çıktısı %2–11 büyüktür. 1 MiB'den büyük dosyalar varsayılan olarak 1 MiB'lik bağımsız parçalara bölünür ve paralel açılır; `-solid` bunu kapatır. Markdown satır türü bağlamı (başlık, liste, tablo sütunu, kod bloğu) küçük Markdown dosyalarında %0,5 kazandırır.
 
 ## Derleme ve kullanım
 
 ```bash
 bash build.sh               # Linux / WSL; zstd 1.5.7'yi indirip SHA-256 ile doğrular
+bash tests/get_sodium.sh    # şifreleme için libsodium (sonra build.sh'yi yeniden çalıştırın)
 build_windows.bat           # Windows, MSVC 2019 Build Tools; önce bash build.sh ile zstd'yi indirin
 ```
 
@@ -51,6 +54,10 @@ efex c girdi.md cikti.efx                    # sıkıştır; kaydetmeden önce g
 efex d cikti.efx geri.md                     # aç
 efex c -m model.efx girdi.txt cikti.efx      # kurulu modelle; açarken de aynı -m gerekir
 efex c -fast ...                             # yalnız zstd ve D1/D2; hızlı açılır
+efex c -mid ...                              # 6 bağlamlı model, yaklaşık 2 kat hızlı
+efex keygen anahtar.txt                      # X25519 anahtarı; ekrana açık anahtarı yazar
+efex c -r age1... girdi.md cikti.age         # sıkıştır ve şifrele; açarken: efex d -i anahtar.txt cikti.age geri.md
+efex c -p girdi.md cikti.age                 # parolayla (EFEX_PASSPHRASE ya da terminalden sorar)
 efex b dosya...                              # ölçüm; dosya yazmaz
 ```
 
@@ -62,13 +69,16 @@ Türkçe model, açık veriden yeniden üretilir. Sırayla `python corpus/fetch_
 bash tests/run.sh                                                   # öz sınama, kesme ve bit bozma, ASan/UBSan
 python tests/compat.py reference/efex3.0 build/efex EFEX2_MIMARI.md  # 3.0 uyumu (EFEX2_MIMARI.md bu depoda yok, ayrıca gerekir)
 python tests/stats.py                                               # %95 güven aralıkları
+python tests/age_vectors.py <CCTV age/testdata> build/efex          # age test vektörleri
+bash tests/age_interop.sh                                           # resmî age ile iki yönlü deneme
 ```
 
 Aynı tablo özetleri ve altın vektörler üç ortamda doğrulandı: GCC x86‑64, MSVC x86‑64 ve Clang ARM64 (QEMU).
 
 ## Yapılmayanlar
 
-- Şifreleme. Plan, `age v1` biçimidir; kendi kripto tasarımı yapılmayacak.
+- Kuantum sonrası hibrit age anahtarları (ML-KEM-768 + X25519; age 1.4'ün varsayılanı) ve ASCII armor. Şimdilik klasik anahtar için `age-keygen -pq=false` kullanılmalı.
+- Windows derlemesinde şifreleme (libsodium henüz yalnız Linux/WSL derlemesinde bağlı).
 - Hızlı çözme profili ve parçaları paralel çözme.
 - Flutter/Rust bağlantısı, gerçek telefon ve ESP32 ölçümleri.
 - 24 saatlik fuzz testi.
@@ -80,7 +90,7 @@ Aynı tablo özetleri ve altın vektörler üç ortamda doğrulandı: GCC x86‑
 
 EFEX is a lossless compressor built on integer-only context mixing. It is written in C++20 and runs on the CPU. It is tuned for Turkish text, Markdown documents and record-like data such as logs and CSV. It aims for the smallest output and accepts low speed to get there.
 
-> **Status: research prototype (version 3.1).** On compression ratio it is ahead of every compressor we measured, but only narrowly against strong context-mixing tools. It is much slower: about 0.5 MB/s to decompress, against hundreds of MB/s for zstd. Encryption is not implemented yet. The file format may change.
+> **Status: research prototype (version 3.1).** On compression ratio it is ahead of every compressor we measured, but only narrowly against strong context-mixing tools. It is much slower: about 0.5 MB/s to decompress (about 1 MB/s with `-mid`), against hundreds of MB/s for zstd. Encryption uses the standard **age v1** format and works both ways with the reference age 1.4. The file format may change.
 
 ## Results
 
@@ -114,11 +124,14 @@ With an installed Turkish model (`-m`), the gain grows on short documents and me
 - **Independent message mode:** every message starts from the same immutable model, so losing or reordering one message never breaks the others.
 - **Bounded reader:** checks CRCs, offsets, the window size and canonical termination. In testing, corrupted files were either rejected or still decoded correctly.
 - **EFEX 3.0 compatibility:** files written with `-rev1` are byte-identical to the 3.0 Python reference.
+- **Encryption:** the compressed file is placed inside a standard age v1 file. There is no home-made cryptography: X25519 keys and scrypt passphrases are built on libsodium. All 92 C2SP test vectors pass. Files open both ways with the reference `age`, and wrong keys, wrong passphrases and damaged files are rejected.
+- **Profiles:** `-mid` is a six-context model (codec 9), about twice as fast with 2–11% larger output. Files over 1 MiB are split by default into independent 1 MiB parts that decode in parallel; `-solid` turns this off. A Markdown line-kind context (heading, list, table column, code block) gains 0.5% on small Markdown files.
 
 ## Build and use
 
 ```bash
 bash build.sh               # Linux / WSL; downloads zstd 1.5.7 and checks its SHA-256
+bash tests/get_sodium.sh    # libsodium for encryption (then run build.sh again)
 build_windows.bat           # Windows, MSVC 2019 Build Tools; run bash build.sh first to fetch zstd
 ```
 
@@ -127,6 +140,10 @@ efex c in.md out.efx                    # compress; decodes again and checks bef
 efex d out.efx back.md                  # decompress
 efex c -m model.efx in.txt out.efx      # with an installed model; decoding needs the same -m
 efex c -fast ...                        # zstd and D1/D2 only; fast to decode
+efex c -mid ...                         # six-context model, about twice as fast
+efex keygen key.txt                     # X25519 key; prints the public key
+efex c -r age1... in.md out.age         # compress and encrypt; decrypt with: efex d -i key.txt out.age back.md
+efex c -p in.md out.age                 # passphrase (EFEX_PASSPHRASE, or asked on the terminal)
 efex b files...                         # benchmark; writes no files
 ```
 
@@ -138,13 +155,16 @@ The Turkish model is rebuilt from open data. Run `python corpus/fetch_tr.py`, th
 bash tests/run.sh                                                    # self test, truncation and bit flips, ASan/UBSan
 python tests/compat.py reference/efex3.0 build/efex EFEX2_MIMARI.md   # 3.0 compatibility (EFEX2_MIMARI.md is not in this repo; supply it separately)
 python tests/stats.py                                                # 95% confidence intervals
+python tests/age_vectors.py <CCTV age/testdata> build/efex           # age test vectors
+bash tests/age_interop.sh                                            # two-way test against the reference age
 ```
 
 The same table fingerprints and golden vectors were verified in three environments: GCC x86‑64, MSVC x86‑64 and Clang ARM64 (QEMU).
 
 ## Not done yet
 
-- Encryption. The plan is the `age v1` format, with no home-made cryptography.
+- Post-quantum hybrid age keys (ML-KEM-768 + X25519, the age 1.4 default) and ASCII armor. For now, use `age-keygen -pq=false` for a classic key.
+- Encryption in the Windows build (libsodium is linked only in the Linux/WSL build so far).
 - A fast decoding profile and parallel decoding of parts.
 - Flutter/Rust bindings and measurements on real phones and ESP32.
 - A 24-hour fuzzing run.

@@ -124,14 +124,6 @@ struct alignas(64) Slot { u16 chk; u16 p[15]; u8 s[15]; u8 pad[17]; };
 static_assert(sizeof(Slot) == 64, "slot");
 inline const Slot FRESH = [] { Slot s{}; for (auto& p : s.p) p = 32768; return s; }();
 
-constexpr int NC = 11;                    // hashed contexts
-#ifdef EFEX_EXT            // research hook: one extra expert supplied per bit
-constexpr int NI = NC * 2 + 4;
-#else
-constexpr int NI = NC * 2 + 2;            // mixer inputs, a multiple of 8 for SIMD
-#endif
-constexpr int NW = (NI + 7) & ~7;
-constexpr int NS = 3;                     // first-layer weight sets
 constexpr u32 PHI = 0x9E3779B1u;
 inline u32 hs(u32 a, u32 b) { u32 h = (a + 0x7f4a7c15u) * PHI; h ^= h >> 15; h = (h + b) * 0x85EBCA6Bu; return h ^ (h >> 13); }
 
@@ -140,11 +132,19 @@ inline u32 hs(u32 a, u32 b) { u32 h = (a + 0x7f4a7c15u) * PHI; h ^= h >> 15; h =
 #else
 #define EFEX_RESTRICT __restrict__
 #endif
-inline i32 mix_dot(const i32* EFEX_RESTRICT x, const i32* EFEX_RESTRICT W) { i32 s = 0; for (int j = 0; j < NW; j++) s += (x[j] * (W[j] >> 4)) >> 8; return s; }
-inline void mix_train(const i32* EFEX_RESTRICT x, i32* EFEX_RESTRICT W, i32 e) {
+template <int NW> inline i32 mix_dot(const i32* EFEX_RESTRICT x, const i32* EFEX_RESTRICT W) { i32 s = 0; for (int j = 0; j < NW; j++) s += (x[j] * (W[j] >> 4)) >> 8; return s; }
+template <int NW> inline void mix_train(const i32* EFEX_RESTRICT x, i32* EFEX_RESTRICT W, i32 e) {
     for (int j = 0; j < NW; j++) { i32 v = W[j] + ((x[j] * e + 32768) >> 16); v = v > 524287 ? 524287 : v; W[j] = v < -524288 ? -524288 : v; } }
 
-struct Model {
+// FAST = codec 9: six contexts (orders 1-4, word, predicted byte), one weight set, one SSE stage.
+template <bool FAST> struct ModelT {
+    static constexpr int NC = FAST ? 6 : 11;  // hashed contexts
+#ifdef EFEX_EXT
+    static constexpr int NI = NC * 2 + 4;     // research hook: one extra expert supplied per bit
+#else
+    static constexpr int NI = NC * 2 + 2;
+#endif
+    static constexpr int NW = (NI + 7) & ~7, NS = FAST ? 1 : 3;  // mixer width (multiple of 8) and weight sets
     // history
     u32 pos = 0; std::vector<u8> hist;
     u32 c0 = 1, c4 = 0, c8 = 0; int bc = 0;
@@ -154,6 +154,7 @@ struct Model {
     // words, Turkish and field state
     u32 word = 0, word1 = 0, wlen = 0; u8 lead = 0;
     u32 field = 0, foff = 0, fhash = 0; std::vector<u32> prevF, curF;
+    u32 mdl = 0, lpos = 0, pipes = 0, fence = 0, lhead = 0;  // Markdown line state
     // match model
     std::vector<u32> mt; u32 mmask; u32 mptr = 0, mlen = 0; AMap mm; u32 mctx = 0; int mbit = -1; std::vector<u32> mt2;
     // mixers
@@ -166,16 +167,18 @@ struct Model {
     std::vector<i16> ext; size_t ext_off = 0;
 #endif
     u32 rec = 0; // record length chosen by the encoder, 0 = text/fields
-    Model(size_t n_total, int b, u32 rec_ = 0) : bits(b), table(size_t(1) << b), mask((1u << b) - 1),
+    u32 mdv = 0;  // payload flag bit 11: Markdown line context instead of the sparse one (0 = EFEX 3.1 streams)
+    ModelT(size_t n_total, int b, u32 rec_ = 0, u32 flags = 0) : bits(b), table(size_t(1) << b), mask((1u << b) - 1),
         mm(64 * 2, 1023), a1(1024 * 33, 127), a2(65536 * 33 / 4, 127), a3(1, 127) {
-        rec = rec_; hist.resize(n_total + 8);
+        rec = rec_; mdv = flags & 1; hist.resize(n_total + 8);
         sm.assign(NC * 256, 1u << 31);
         for (int i = 0; i < NC; i++) {
             for (int s = 0; s < ST.count; s++) { u32 a = ST.n0[s], c = ST.n1[s];
                 u32 p = ((c * 2 + 1) * 65536u) / ((a + c) * 2 + 2); sm[size_t(i) * 256 + size_t(s)] = (std::min(p, 65535u) << 16); } }
+        if constexpr (FAST) a2 = AMap(1, 127);
         for (auto* a : {&a1, &a2}) for (size_t i = 0; i < a->t.size(); i++) a->t[i] = u32(squash((int(i % 33) - 16) * 176)) << 16 | 6;
         int mb = std::min(18, std::max(10, b)); mt.assign(size_t(1) << mb, 0); mt2.assign(size_t(1) << mb, 0); mmask = (1u << mb) - 1;
-        static const int sizes[NS] = {1024, 1024, 2048};
+        static const int sizes[3] = {1024, 1024, 2048};
         for (int k = 0; k < NS; k++) w[k].assign(size_t(sizes[k]) * NW, 65536 * T_(5, 6) / 64);
         w2.assign(256 * NS, 65536 / NS);
         prevF.assign(256, 0); curF.assign(256, 0);
@@ -219,6 +222,11 @@ struct Model {
         }
         word = hs(word, L); wlen++;
     }
+    void markdown(u8 c) { // line kind from its first bytes; fenced code toggles on ``` at line start
+        if (c == '\n') { if (lhead == ('`' | '`' << 8 | '`' << 16)) fence ^= 1; mdl = fence ? 9 : 0; lpos = 0; pipes = 0; lhead = 0; return; }
+        if (lpos < 3) lhead |= u32(c) << (8 * lpos);
+        if (lpos == 0 && !fence) mdl = c == '#' ? 1 : c == '-' || c == '*' || c == '+' ? 2 : c == '|' ? 3 : c == '>' ? 4 : c == ' ' || c == '\t' ? 5 : c >= '0' && c <= '9' ? 6 : c == '`' ? 7 : c == '!' || c == '[' ? 8 : 10;
+        if (c == '|') pipes++; lpos++; }
     void fields(u8 c) {
         if (c == '\n') { std::swap(prevF, curF); std::fill(curF.begin(), curF.end(), 0u); field = 0; foff = 0; fhash = 0; curF[0] = pos; return; }
         bool alnum = (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c >= 128;
@@ -226,28 +234,31 @@ struct Model {
         else { foff++; fhash = hs(fhash, c); }
     }
     void contexts() {
-        u32 c1 = c4 & 0xff; int i = 0;
+        u32 c1 = c4 & 0xff; int i = 0; u32 H[11];
         u32 up = 0, up2 = 0; if (prevF[field]) { u32 q = prevF[field] + foff; if (q < pos) up = hist[q]; if (q + 1 < pos) up2 = hist[q + 1]; }
-        h[i++] = hs(c1, 1);
-        h[i++] = hs(c4 & 0xffff, 2);
-        h[i++] = hs(c4 & 0xffffff, 3);
-        h[i++] = hs(c4, 4);
-        h[i++] = hs(c4, 6 + ((c8 & 0xffff) << 8));
-        h[i++] = hs(word, 7 + (u32(lead) << 8) + (wlen ? 0 : c1 << 16));
-        h[i++] = hs(hs(word, word1), 8 + (u32(lead) << 8) + (wlen ? 0 : c1 << 16));
+        H[i++] = hs(c1, 1);
+        H[i++] = hs(c4 & 0xffff, 2);
+        H[i++] = hs(c4 & 0xffffff, 3);
+        H[i++] = hs(c4, 4);
+        H[i++] = hs(c4, 6 + ((c8 & 0xffff) << 8));
+        H[i++] = hs(word, 7 + (u32(lead) << 8) + (wlen ? 0 : c1 << 16));
+        H[i++] = hs(hs(word, word1), 8 + (u32(lead) << 8) + (wlen ? 0 : c1 << 16));
         if (rec) { // binary records: bytes one and two rows above, plus column
             auto at = [&](u32 d) { return pos >= d ? u32(hist[pos - d]) : 0u; }; const u32 a = at(rec), b = at(2 * rec), col = pos % rec;
-            h[4] = hs(((a + c1 - at(rec + 1)) & 255) | a << 8, 24); h[5] = hs(a | c1 << 8, 22); h[6] = hs(a | col << 8, 23); h[7] = hs(a | b << 8 | at(rec + 1) << 16, 20); h[8] = hs(c1 | col << 8, 21); }
+            H[4] = hs(((a + c1 - at(rec + 1)) & 255) | a << 8, 24); H[5] = hs(a | c1 << 8, 22); H[6] = hs(a | col << 8, 23); H[7] = hs(a | b << 8 | at(rec + 1) << 16, 20); H[8] = hs(c1 | col << 8, 21); }
         else {
-        h[i++] = hs(up | up2 << 8 | c1 << 16, 10);                                                   // field above
-        h[i++] = hs(fhash, 11 + (field << 8)); }
+        H[i++] = hs(up | up2 << 8 | c1 << 16, 10);                                                   // field above
+        H[i++] = hs(fhash, 11 + (field << 8)); }
         i = 9;                                                      // column + field prefix
-        h[i++] = hs(mlen ? hist[mptr] | std::min(mlen, 15u) << 8 : 0, 12 + (c1 << 16));              // predicted byte
-        h[i++] = hs(c4 & 0xffff00, 13);                                                              // sparse, for records
+        H[i++] = hs(mlen ? hist[mptr] | std::min(mlen, 15u) << 8 : 0, 12 + (c1 << 16));              // predicted byte
+        { const int v = mdv ? 3 : 0; // last context: sparse (3.1) or Markdown line kind + table column + word
+          H[i++] = v == 0 ? hs(c4 & 0xffff00, 13) : v == 1 ? hs(mdl | std::min(pipes, 15u) << 4 | (c4 & 0xffff) << 8, 14) : v == 2 ? hs(mdl | std::min(lpos, 31u) << 4 | c1 << 9, 15) : hs(mdl | std::min(pipes, 15u) << 4 | word << 8, 16); }
+        if constexpr (FAST) { static constexpr int pick[6] = {0, 1, 2, 3, 5, 9}; for (int j = 0; j < 6; j++) h[j] = H[pick[j]]; } else for (int j = 0; j < 11; j++) h[j] = H[j];                                                              // sparse, for records
     }
     void byte_done() {
+        EFEX_TICK(0);
         u8 c = u8(c0); hist[pos++] = c; c8 = c8 << 8 | c4 >> 24; c4 = c4 << 8 | c; c0 = 1; bc = 0;
-        letters(c); fields(c);
+        letters(c); fields(c); markdown(c);
         if (mlen && hist[mptr] == c) { if (mlen < 65535) mlen++; mptr++; } else mlen = 0;
         if (pos >= 4) {
             u32 a = (hs(c4, 99)) & mmask, b = (hs(c4, 77 + ((c8 & 0xffffff) << 8))) & mmask;
@@ -255,6 +266,7 @@ struct Model {
             mt[a] = pos; mt2[b] = pos;
         }
         contexts();
+        EFEX_TICK(7);
     }
     static u32 lenq(u32 l) { return l < 16 ? l : l < 24 ? 16 : l < 32 ? 17 : l < 48 ? 18 : l < 64 ? 19 : l < 128 ? 20 : l < 256 ? 21 : l < 512 ? 22 : 23; }
 
@@ -278,12 +290,12 @@ struct Model {
 #endif
         const u32 c2 = c4 >> 8 & 0xff;
         sel[0] = (u32(hits) * 8 + u32(bc)) * 8 + (mbit < 0 ? 0 : 1 + std::min(mq / 4, 6u));
-        sel[1] = c2 + 256 * (wlen == 0 ? 0 : wlen < 4 ? 1 : wlen < 7 ? 2 : 3);
+        sel[1] = T_(12, 0) ? (mdl * 4 + (wlen == 0 ? 0 : wlen < 4 ? 1 : wlen < 7 ? 2 : 3)) * 8 + u32(bc) : c2 + 256 * (wlen == 0 ? 0 : wlen < 4 ? 1 : wlen < 7 ? 2 : 3);
         sel[2] = rec ? (pos % rec) % 256 * 8 + u32(bc) : (std::min(field, 31u) * 8 + std::min(foff, 7u)) * 8 + u32(bc);
         EFEX_TICK(5);
         i32 acc = 0; sel2 = c0;
         for (int m = 0; m < NS; m++) {
-            const i32* W = &w[m][size_t(sel[m]) * NW]; i32 sum = mix_dot(in, W) >> 4; st1[m] = std::clamp(sum, -ZMAX, ZMAX); o1[m] = squash(st1[m]);
+            const i32* W = &w[m][size_t(sel[m]) * NW]; i32 sum = mix_dot<NW>(in, W) >> 4; st1[m] = std::clamp(sum, -ZMAX, ZMAX); o1[m] = squash(st1[m]);
             acc += (st1[m] * (w2[size_t(sel2) * NS + m] >> 4)) >> 4;
         }
         px = std::clamp(acc >> 8, -ZMAX, ZMAX); int p0 = squash(px);
@@ -291,8 +303,8 @@ struct Model {
         // SSE with interpolation between 33 buckets
         auto apm = [&](AMap& a, u32 c, int& wt) { int s = px + ZMAX + 1, b = s / 176, f = s % 176; u32 ix = c * 33 + u32(b);
             int r = int((i64(a.t[ix] >> 16) * (176 - f) + i64(a.t[ix + 1] >> 16) * f) / 176); a.idx = ix + (f >= 88); wt = r; return r; };
-        int r1, r2; apm(a1, c0 | (mbit < 0 ? 0 : 256 + 256 * u32(mbit)), r1); apm(a2, (hs(c4 & 0xffff, c0) >> 8) & 16383, r2);
-        int p = (p0 * 2 + r1 + r2 + 2) >> 2;
+        int r1, r2 = 0; apm(a1, c0 | (mbit < 0 ? 0 : 256 + 256 * u32(mbit)), r1); if constexpr (!FAST) apm(a2, (hs(c4 & 0xffff, c0) >> 8) & 16383, r2);
+        int p = FAST ? (p0 + r1 + 1) >> 1 : (p0 * 2 + r1 + r2 + 2) >> 2;
         pr = std::clamp(p, 24, 65536 - 24);
         if (mlen >= 32 || px > 2300 || px < -2300) pr = std::clamp(p, 2, 65534);
     }
@@ -302,12 +314,12 @@ struct Model {
         int lr = T_(3, 60) + int(u32(T_(4, 400)) * 4096u / (4096u + std::min(nbits, 1u << 28)));
         for (int m = 0; m < NS; m++) {
             i32* W = &w[m][size_t(sel[m]) * NW]; i32 e = ((tgt - o1[m]) * lr) >> 6;
-            if (e) mix_train(in, W, e);
+            if (e) mix_train<NW>(in, W, e);
         }
         { i32* W = &w2[size_t(sel2) * NS]; i32 e = ((tgt - squash(px)) * T_(1, 6)) >> 5;
           for (int m = 0; m < NS; m++) W[m] = std::clamp(W[m] + ((st1[m] * e + 32768) >> 16), -524288, 524287); }
         EFEX_TICK(1);
-        a1.upd(y); a2.upd(y);
+        a1.upd(y); if constexpr (!FAST) a2.upd(y);
         if (mbit >= 0) { mm.upd(mbit == y); if (mbit != y) mlen = 0; }
         const int lim = T_(2, 40);
         Slot* tab = table.data(); u32* EFEX_RESTRICT M = sm.data(); const i32* R = RC.r;
@@ -319,6 +331,7 @@ struct Model {
         predict();
     }
 };
+using Model = ModelT<false>; using ModelFast = ModelT<true>;
 
 // ---------- 32-bit carryless range coder, 16-bit probabilities ----------
 struct Encoder { u32 lo = 0, hi = 0xffffffffu; Bytes& out; explicit Encoder(Bytes& o) : out(o) {}
@@ -334,30 +347,30 @@ struct Decoder { u32 lo = 0, hi = 0xffffffffu, x = 0; const u8* p; const u8* e; 
         while (!((lo ^ hi) >> 24)) { lo <<= 8; hi = hi << 8 | 255; x = x << 8 | next(); used++; } return y; }
     bool canonical(size_t len) const { u32 v; const int k = Encoder::tail(lo, hi, v); return x == v && len == used + size_t(k); } };
 
-inline void model_train(Model& m, const u8* d, size_t n) { for (size_t i = 0; i < n; i++) for (int k = 7; k >= 0; k--) m.update(d[i] >> k & 1); }
-inline Bytes encode_with(Model& m, const u8* d, size_t n) { Bytes o; Encoder e(o);
+template <class M> inline void model_train(M& m, const u8* d, size_t n) { for (size_t i = 0; i < n; i++) for (int k = 7; k >= 0; k--) m.update(d[i] >> k & 1); }
+template <class M> inline Bytes encode_with(M& m, const u8* d, size_t n) { Bytes o; Encoder e(o);
     for (size_t i = 0; i < n; i++) for (int k = 7; k >= 0; k--) { int y = d[i] >> k & 1; e.bit(y, u32(m.pr)); m.update(y); }
     e.finish(); return o; }
-inline Bytes decode_with(Model& m, const u8* d, size_t len, size_t n) { Bytes o; o.reserve(n); Decoder e(d, d + len);
+template <class M> inline Bytes decode_with(M& m, const u8* d, size_t len, size_t n) { Bytes o; o.reserve(n); Decoder e(d, d + len);
     for (size_t i = 0; i < n; i++) { int c = 0; for (int k = 0; k < 8; k++) { int y = e.bit(u32(m.pr)); m.update(y); c = c << 1 | y; } o.push_back(u8(c));
         if (e.over > 4) throw std::runtime_error("cmx: truncated payload"); }
     if (!e.canonical(len)) throw std::runtime_error("cmx: bad termination");
     return o; }
-// Payload: u16le record length (0 for text), then the range coded bytes.
 inline u32 find_record(const u8* d, size_t n) {
     // share of bytes equal to the byte one record earlier, sampled over at most 256 KiB
     const size_t m = std::min<size_t>(n, 262144); if (m < 4096) return 0; const u8* q = d + (n - m) / 2; size_t best = 0, sum = 0, cnt = 0; u32 arg = 0; std::vector<u32> hit(1025);
     for (u32 r = 2; r <= 1024; r++) { u32 k = 0; for (size_t i = 1024; i < m; i++) k += q[i] == q[i - r]; hit[r] = k; sum += k; cnt++; if (k > best) best = k, arg = r; }
     for (u32 r = 2; r < arg; r++) if (arg % r == 0 && hit[r] * 100 >= best * 97) { arg = r; break; }
     return best * cnt * 10 > sum * 13 ? arg : 0; }
-inline Bytes cmx_encode_r(const u8* d, size_t n, u32 rec) { auto m = std::make_unique<Model>(n, Model::pick_bits(n), rec); Bytes y{u8(rec), u8(rec >> 8)}, b = encode_with(*m, d, n); y.insert(y.end(), b.begin(), b.end()); return y; }
-inline Bytes cmx_encode(const Bytes& x) {
-    const u32 r = find_record(x.data(), x.size()); if (!r) return cmx_encode_r(x.data(), x.size(), 0);
+// Payload: u16le = record length (bits 0-10) | flags << 11, then the range coded bytes.
+template <class M = Model> inline Bytes cmx_encode_r(const u8* d, size_t n, u32 rec, u32 flags = 1) { auto m = std::make_unique<M>(n, M::pick_bits(n), rec, flags); const u32 f = rec | flags << 11; Bytes y{u8(f), u8(f >> 8)}, b = encode_with(*m, d, n); y.insert(y.end(), b.begin(), b.end()); return y; }
+template <class M = Model> inline Bytes cmx_encode(const Bytes& x, u32 sc = 1) {
+    const u32 r = find_record(x.data(), x.size()); if (!r) return cmx_encode_r<M>(x.data(), x.size(), 0, sc);
     size_t a = 0, b = 0; const size_t k = std::min<size_t>(x.size(), 32768); // three samples; a full comparison when they are close
-    for (int i = 0; i < 3; i++) { const u8* q = x.data() + (x.size() - k) / 2 * size_t(i); a += cmx_encode_r(q, k, r).size(); b += cmx_encode_r(q, k, 0).size(); }
-    if (a * 100 < b * 88) return cmx_encode_r(x.data(), x.size(), r);
-    Bytes p = cmx_encode_r(x.data(), x.size(), 0); if (a * 100 > b * 103) return p;
-    Bytes q = cmx_encode_r(x.data(), x.size(), r); return q.size() < p.size() ? q : p; }
-inline Bytes cmx_decode(const u8* d, size_t len, size_t n) { if (len < 2) throw std::runtime_error("cmx: short payload"); u32 r = u32(d[0] | d[1] << 8); if (r == 1 || r > 1024) throw std::runtime_error("cmx: record length");
-    auto m = std::make_unique<Model>(n, Model::pick_bits(n), r); return decode_with(*m, d + 2, len - 2, n); }
+    for (int i = 0; i < 3; i++) { const u8* q = x.data() + (x.size() - k) / 2 * size_t(i); a += cmx_encode_r<M>(q, k, r, sc).size(); b += cmx_encode_r<M>(q, k, 0, sc).size(); }
+    if (a * 100 < b * 88) return cmx_encode_r<M>(x.data(), x.size(), r, sc);
+    Bytes p = cmx_encode_r<M>(x.data(), x.size(), 0, sc); if (a * 100 > b * 103) return p;
+    Bytes q = cmx_encode_r<M>(x.data(), x.size(), r, sc); return q.size() < p.size() ? q : p; }
+template <class M = Model> inline Bytes cmx_decode(const u8* d, size_t len, size_t n) { if (len < 2) throw std::runtime_error("cmx: short payload"); const u32 f = u32(d[0] | d[1] << 8), r = f & 2047; if (r == 1 || r > 1024) throw std::runtime_error("cmx: record length"); if (f >> 12) throw std::runtime_error("cmx: unknown flags");
+    auto m = std::make_unique<M>(n, M::pick_bits(n), r, f >> 11); return decode_with(*m, d + 2, len - 2, n); }
 } // namespace efex
