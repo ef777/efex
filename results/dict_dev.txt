@@ -1,0 +1,19 @@
+egitim md 9191946
+dev md 26 271880
+  brotli11                         75172   151.3 MB/s
+  ppmd6                            80314     5.4 MB/s
+  zstd19 egitim 256K ornek1024     77782   298.6 MB/s
+  zstd22 egitim 256K ornek1024     77782   319.7 MB/s
+  zstd19 egitim 256K ornek4096     77701   314.9 MB/s
+  zstd22 egitim 256K ornek4096     77701   382.7 MB/s
+  zstd19 ham 256K                  79781   358.2 MB/s
+  zstd19 egitim 1024K ornek1024     76338   293.7 MB/s
+  zstd22 egitim 1024K ornek1024     76338   397.6 MB/s
+  zstd19 egitim 1024K ornek4096     76312   356.4 MB/s
+  zstd22 egitim 1024K ornek4096     76312   330.6 MB/s
+  zstd19 ham 1024K                 78143   322.4 MB/s
+  zstd19 egitim 2048K ornek1024     76253   375.0 MB/s
+  zstd22 egitim 2048K ornek1024     76253   314.8 MB/s
+  zstd19 egitim 2048K ornek4096     76257   349.3 MB/s
+  zstd22 egitim 2048K ornek4096     76257   405.3 MB/s
+  zstd19 ham 2048K                 77127   340.9 MB/s
