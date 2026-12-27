@@ -38,6 +38,26 @@ int main(int c, char** v) {
     Prior p(big); Session a(p), b(p); std::vector<Bytes> m, y; for (int i = 0; i < 60; i++) { size_t s = rnd(u32(big.size() - 300)); m.push_back(Bytes(big.begin() + s, big.begin() + s + rnd(300))); y.push_back(a.encode(m.back())); }
     for (int i = 59; i >= 0; i -= 1 + int(rnd(3))) CHECK(b.decode(y[size_t(i)]) == m[size_t(i)]); CHECK(a.encode(m[7]) == y[7]); CHECK(b.decode(a.encode({})) == Bytes{});
     { Bytes t = a.encode(Bytes(big.begin(), big.begin() + 200)); CHECK(t[0] == 3); t[1] ^= 1; CHECK(rejects([&] { b.decode(t); })); } for (int i = 0; i < rounds / 10; i++) { Bytes t = y[rnd(60)]; for (auto& q : t) if (rnd(6) == 0) q = u8(rnd(256)); try { b.decode(t); } catch (const std::exception&) {} n_ok++; }
+    // journaled restore: after any message, good or damaged, the working model must equal the base exactly
+    { const std::vector<u8> base = state_save(*p.base); Session s(p); for (int i = 0; i < 12; i++) { Bytes t = s.encode(m[size_t(i)]);
+        Model w(*p.base); Bytes full = encode_with(w, m[size_t(i)].data(), m[size_t(i)].size()); if (t[0] == 3) CHECK(Bytes(t.end() - long(full.size()), t.end()) == full);
+        if (i % 3 == 2) { for (auto& q : t) if (rnd(4) == 0) q = u8(rnd(256)); try { s.decode(t); } catch (const std::exception&) {} } else CHECK(s.decode(t) == m[size_t(i)]);
+        s.work.restore(*p.base); CHECK(state_save(s.work) == base); } }
+    size_t cut_tried = 0, cut_accepted = 0;
+    // adaptive channel: lost messages are never learnt, both ends stay identical, other epochs and diverged ends are refused
+    { Channel A(big, 4096), B(big, 4096), C(big, 4096); std::vector<Bytes> sent; size_t got = 0;
+      for (int r = 0; r < 60 && !(A.frozen && B.frozen); r++) { std::vector<Bytes> acked; for (int i = 0; i < 8; i++) { const Bytes& x = m[size_t(r * 8 + i) % m.size()]; Bytes y = A.encode(x);
+            if (rnd(4) == 0) continue; CHECK(B.decode(y) == x); acked.push_back(x); got++; }   // a quarter of the records are lost
+          Bytes probe = A.encode(m[3]); const bool la = A.learn(acked), lb = B.learn(acked); CHECK(la == lb); CHECK(A.tag() == B.tag());
+          if (la && probe[0] != 0 && ((probe[0] >= 0x80 ? (probe[0] ^ B.tag()) & 0x7f : 1))) CHECK(rejects([&] { B.decode(probe); }));                     // a record of the previous epoch
+          B.work->restore(*B.base); CHECK(state_save(*B.work) == state_save(*B.base)); }
+      CHECK(A.frozen && B.frozen); CHECK(got > 0);                                                // 4 KiB of capacity is used up
+      std::vector<Bytes> one{m[1]}, other{m[2]}; Channel D(big), E(big); D.learn(one); E.learn(other); Bytes t = D.encode(m[5]); CHECK(D.tag() != E.tag()); if (t[0] != 0 && ((t[0] ^ E.tag()) & 0x7f)) CHECK(rejects([&] { E.decode(t); }));
+      { Bytes nl = m[4]; nl.push_back('\n'); nl.insert(nl.end(), m[6].begin(), m[6].end()); Bytes y = D.encode(nl); CHECK(y[0] == 4 || y[0] == 0); CHECK(D.decode(y) == nl);
+        Bytes z = D.encode(m[8]); if (z[0] >= 0x80) { CHECK(D.decode(z) == m[8]); for (size_t n = 1; n < z.size(); n++) { try { D.decode(Bytes(z.begin(), z.begin() + long(n))); cut_accepted++; } catch (const std::exception&) {} cut_tried++; } Bytes w = z; w.push_back(0x55); CHECK(rejects([&] { D.decode(w); })); } }
+      Bytes u = C.encode(m[9]); CHECK(C.decode(u) == m[9]); for (int i = 0; i < rounds / 10; i++) { Bytes q = u; for (auto& z : q) if (rnd(6) == 0) z = u8(rnd(256)); try { C.decode(q); } catch (const std::exception&) {} n_ok++; }
+      C.work->restore(*C.base); CHECK(state_save(*C.work) == state_save(*C.base)); }
+    printf("compact record prefixes accepted %zu of %zu (no length field, no checksum)\n", cut_accepted, cut_tried);
     // state cache: a loaded state must code exactly like the trained one; short or out-of-range states are refused
     { const Bytes& t = builtin_b1(); Model a(t.size() + BMAX + 8, 17, 0, 1); model_train(a, t.data(), t.size()); std::vector<u8> s = state_save(a);
       Model b(t.size() + BMAX + 8, 17, 0, 1); CHECK(state_load(b, s.data(), s.size())); Model a2(a), b2(b); CHECK(encode_with(a2, doc.data(), doc.size()) == encode_with(b2, doc.data(), doc.size()));

@@ -193,6 +193,22 @@ template <bool FAST> struct ModelT {
         f(field); f(foff); f(fhash); f(prevF); f(curF); f(mdl); f(lpos); f(pipes); f(fence); f(lhead); f(mt); f(mmask); f(mptr); f(mlen); f(mm);
         f(mctx); f(mbit); f(mt2); f(in); for (auto& v : w) f(v); f(sel); f(o1); f(st1); f(w2); f(sel2); f(a1); f(a2); f(a3); f(px); f(pr); f(nbits);
         f(hits); f(rec); f(mdv); f(page); }
+    // Message mode: start from a copy of a trained base, then after each message restore it by copying every member
+    // except the slot table, of which only the slots looked up since the last restore are copied back.
+    // The match tables, mixer rows, SSE tables and history are journaled the same way; the small members are copied.
+    bool journal = false; std::vector<u32> jr, jm, jw, ja;  // not part of the state
+    void start_journal() { journal = true; jr.assign(sl, sl + NC); jm.clear(); jw.clear(); ja.clear(); }  // the next update writes to slots the base looked up
+    void restore(const ModelT& b) {
+        std::vector<const void*> src; const_cast<ModelT&>(b).visit([&](auto& m) { src.push_back(&m); }); size_t k = 0; const u32 p0 = pos;
+        visit([&](auto& m) { using T = std::remove_reference_t<decltype(m)>; const T& s = *static_cast<const T*>(src[k++]);
+            if constexpr (std::is_same_v<T, std::vector<Slot>>) { for (u32 j : jr) m[j] = s[j]; }
+            else if constexpr (std::is_same_v<T, std::vector<u8>>) { if (&m == &hist && m.size() == s.size() && b.pos <= p0) { const size_t e = std::min<size_t>(size_t(p0) + 8, m.size()); memcpy(m.data() + b.pos, s.data() + b.pos, e - b.pos); } else m = s; }
+            else if constexpr (std::is_same_v<T, std::vector<u32>>) { if ((&m == &mt || &m == &mt2) && m.size() == s.size()) { for (u32 j : jm) m[j] = s[j]; } else m = s; }
+            else if constexpr (std::is_same_v<T, std::vector<i32>>) { int q = -1; for (int z = 0; z < NS; z++) if (&m == &w[z]) q = z;
+                if (q >= 0 && m.size() == s.size()) { for (u32 j : jw) if (int(j >> 24) == q) memcpy(&m[size_t(j & 0xffffff) * NW], &s[size_t(j & 0xffffff) * NW], NW * sizeof(i32)); } else m = s; }
+            else if constexpr (std::is_same_v<T, AMap>) { if ((&m == &a1 || &m == &a2) && m.t.size() == s.t.size()) { for (u32 j : ja) if (j < m.t.size()) m.t[j] = s.t[j]; m.idx = s.idx; } else m = s; }
+            else if constexpr (std::is_array_v<T>) memcpy(&m, &s, sizeof m); else m = s; });
+        jr.assign(sl, sl + NC); jm.clear(); jw.clear(); ja.clear(); }
     // Indices that a damaged state could push out of range; checked after loading.
     bool sane() const { const size_t T = table.size(); if (T != (size_t(1) << bits) || mask != T - 1 || pos + 8 > hist.size() || bc < 0 || bc > 7) return false;
         for (int i = 0; i < NC; i++) if (sl[i] >= T || (page[i] | 63) >= T) return false;
@@ -217,6 +233,7 @@ template <bool FAST> struct ModelT {
             if (!bc) page[i] = y >> (32 - bits) & ~63u;
             ix[i] = page[i] | (y >> 8 & 63); EFEX_PREFETCH(&table[ix[i]]); }
         for (int i = 0; i < NC; i++) sl[i] = u32(find(ix[i], ck[i]) - table.data());
+        if (journal) jr.insert(jr.end(), sl, sl + NC);
     }
 
     // ---------- Turkish-aware letter folding; only reads already coded bytes ----------
@@ -279,7 +296,7 @@ template <bool FAST> struct ModelT {
         if (pos >= 4) {
             u32 a = (hs(c4, 99)) & mmask, b = (hs(c4, 77 + ((c8 & 0xffffff) << 8))) & mmask;
             if (!mlen) for (u32 cand : {mt2[b], mt[a]}) if (cand && !mlen) { u32 l = 0; while (l < 40 && cand > l && hist[cand - 1 - l] == hist[pos - 1 - l]) l++; if (l >= u32(T_(7, 5))) { mlen = l; mptr = cand; } }
-            mt[a] = pos; mt2[b] = pos;
+            mt[a] = pos; mt2[b] = pos; if (journal) { jm.push_back(a); jm.push_back(b); }
         }
         contexts();
         EFEX_TICK(7);
@@ -332,11 +349,12 @@ template <bool FAST> struct ModelT {
         for (int m = 0; m < NS; m++) {
             i32* W = &w[m][size_t(sel[m]) * NW]; i32 e = ((tgt - o1[m]) * lr) >> 6;
             if (e) mix_train<NW>(in, W, e);
+            if (journal) jw.push_back(u32(m) << 24 | sel[m]);
         }
         { i32* W = &w2[size_t(sel2) * NS]; i32 e = ((tgt - squash(px)) * T_(1, 6)) >> 5;
           for (int m = 0; m < NS; m++) W[m] = std::clamp(W[m] + ((st1[m] * e + 32768) >> 16), -524288, 524287); }
         EFEX_TICK(1);
-        a1.upd(y); if constexpr (!FAST) a2.upd(y);
+        a1.upd(y); if constexpr (!FAST) a2.upd(y); if (journal) { ja.push_back(a1.idx); ja.push_back(a2.idx); }
         if (mbit >= 0) { mm.upd(mbit == y); if (mbit != y) mlen = 0; }
         const int lim = T_(2, 40);
         Slot* tab = table.data(); u32* EFEX_RESTRICT M = sm.data(); const i32* R = RC.r;

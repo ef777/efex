@@ -40,17 +40,30 @@ Kurulu bir Türkçe modelle (`-m`), kısa belge ve mesajlarda kazanç büyüyor.
 - **CMX:** 11 bağlamlı karıştırıcı. Bağlamlar: kelime (Türkçe `İ/ı` katlamalı), üst satırdaki alan, sütun, eşleşme modeli ve ikili kayıt uzunluğu. Ardından iki katmanlı karıştırma ve SSE.
 - **Planlayıcı:** dosyayı 64 KiB sınırlarında parçalar. Her parça için ham, zstd, D1/D2 sayı dönüşümü ve CMX arasından en küçüğünü seçer. Sonuç asla `zstd + 32 bayt`tan büyük olmaz.
 - **Kurulu model (kodek 8):** Türkçe metinle önceden eğitilmiş CMX. Dosya, modelin CRC'sini taşır. Model eksikse açmayı reddeder.
-- **Bağımsız mesaj kipi (`efex mc` / `efex mx`):** her satır ayrı bir mesajdır ve aynı değişmez modelden başlar. Bir mesajın kaybolması veya sıranın değişmesi diğerlerini bozmaz. Model dosyası verilmezse gömülü metin kullanılır. Ayrılmış 3000 test mesajında (118.651 bayt, her mesaj ayrı kodlandı):
+- **Mesaj kipi (`efex mc` / `efex mx`):** her satır bir mesajdır. Model dosyası verilmezse gömülü metin kullanılır.
+  - *Sabit kip* (varsayılan): her mesaj aynı değişmez modelden başlar. Bir mesajın kaybolması ya da sıranın değişmesi diğerlerini bozmaz.
+  - *Uyarlamalı kip* (`-k K`): iki uç her K mesajda bir, ikisinin de elindeki mesajları aynı sırayla öğrenir. Kütüphanede bu `Channel::learn` çağrısıdır ve alıcının onayladığı mesajlarla yapılır; kaybolan mesaj hiç öğrenilmez, bu yüzden iki model aynı kalır. Her kayıt dönemini, öğrenilen mesajların CRC zincirinden türeyen bir etiketle taşır; başka döneme ait kayıt reddedilir. Öğrenme 1 MiB'de durur.
+  - Kompakt kayıt: 1 baytlık tür/dönem baytı ve yük. Mesajın sonuna kodlanan `\n` uzunluk alanının yerini tutar.
+
+  Ayrılmış 3000 test mesajında (118.651 bayt, her mesaj ayrı bir kayıt):
 
   | Yöntem | Bayt |
   |---|---:|
   | Brotli‑11 | 129.028 |
   | zstd‑19, başlıksız çerçeve, gömülü metin sözlük olarak | 117.148 |
-  | **EFEX, gömülü metin (model dosyası yok)** | **63.062** |
-  | zstd‑19, başlıksız çerçeve, 64 KB mesaj metni sözlük olarak | 96.666 |
-  | **EFEX, aynı 64 KB metin model olarak (`-m`)** | **46.475** |
+  | **EFEX, sabit, gömülü metin** | **54.086** |
+  | zstd‑19, sözlük her 50 mesajda öğrenilen mesajlarla yenilenir | 93.931 |
+  | **EFEX, `-k 50`, gömülü metin** | **37.363** |
+  | zstd‑19, 64 KB mesaj metni sözlük olarak | 96.666 |
+  | **EFEX, sabit, aynı 64 KB metin model olarak (`-m`)** | **36.778** |
+  | **EFEX, `-k 50`, aynı model** | **34.672** |
 
-  Mesaj başına kodlama ve çözme yaklaşık 3,5 ms sürer. Sürenin çoğu eğitilmiş modelin kopyalanmasıdır. Mesaj kayıtlarında sağlama toplamı yoktur: bozulan bir kayıt bazen hatasız ama yanlış açılır. Bütünlük gerekiyorsa dosyayı `-r` ya da `-p` ile şifreleyin; age her bozulmayı yakalar.
+  Alan dışı 679 mesajda: sabit 25.602, `-k 50` 21.465; aynı şekilde uyarlanan zstd 41.596.
+
+  Mesaj başına kodlama ya da çözme 1 ms'nin altındadır. Bunun sebebi şu: her mesajdan sonra model, yalnız o mesajın dokunduğu girdiler geri kopyalanarak başlangıç hâline döner. Selftest geri dönen durumu temel modelle bayt bayt karşılaştırır. Bellek yaklaşık 50 MB'tır. Gömülü modelin eğitilmiş hâli önbelleğe yazılır.
+
+  **Bütünlük:** mesaj kayıtlarında sağlama toplamı yoktur. Ölçümde, kesilen kompakt kayıtların %11'i ve tek bit hatalarının %9'u hata vermeden yanlış metne açıldı. Bütünlük taşıma katmanından gelmelidir: dosyayı `-r`/`-p` ile şifreleyin ya da mesajları doğrulamalı şifrelemeyle taşıyın. Kompakt kaydın 7 bitlik dönem etiketi, eski dönem kayıtlarını 128'de 127 olasılıkla yakalar. İki ucun aynı mesajları öğrendiğini kesin doğrulamak için `learn` sonrasında 32 bitlik `chain` değeri onay mesajında karşılaştırılmalıdır.
+  - 3.2'nin ilk sürümüyle yazılan `.efm` dosyaları (sürüm 1) açılmaya devam eder.
 - **Güvenli okuyucu:** CRC, ofset, pencere ve kanonik sonlandırma denetlenir. Testlerde bozuk dosyalar ya reddedildi ya da yine doğru çıktı verdi.
 - **EFEX 3.0 uyumu:** `-rev1` ile üretilen dosyalar, 3.0 Python referansıyla bayt bayt aynıdır.
 - **Şifreleme:** sıkıştırılmış dosya, standart bir age v1 dosyasının içine konur. Kendi kripto tasarımı yoktur: libsodium 1.0.23 üzerinde kuantum sonrası hibrit anahtar (ML-KEM-768 + X25519, yani X-Wing, HPKE ile; age 1.4'ün varsayılanı), klasik X25519 anahtar ve scrypt parola desteklenir. Zırhsız 110 resmî C2SP test vektörünün hepsi geçti, 18 hibrit vektör dahil. Resmî `age` 1.4 ile her iki yönde ve her iki anahtar türüyle açılıyor; yanlış anahtar, yanlış parola ve bozuk dosya reddediliyor. Hibrit ve klasik alıcıları aynı dosyada karıştırmak reddedilir, çünkü kuantum sonrası korumayı boşa çıkarır.
@@ -77,7 +90,7 @@ efex c -solid ...                            # tek parça: en küçük çıktı,
 efex keygen anahtar.txt                      # kuantum sonrası hibrit anahtar (age1pq...); -classic ile X25519
 efex c -r age1... girdi.md cikti.age         # sıkıştır ve şifrele; açarken: efex d -i anahtar.txt cikti.age geri.md
 efex c -p girdi.md cikti.age                 # parolayla (EFEX_PASSPHRASE ya da terminalden sorar)
-efex mc mesajlar.txt mesajlar.efm            # her satır bağımsız bir mesaj; açmak için: efex mx mesajlar.efm geri.txt
+efex mc [-k 50] mesajlar.txt mesajlar.efm    # her satır bir mesaj; -k 50: her 50 mesajda öğren. Açmak için: efex mx mesajlar.efm geri.txt
 efex b dosya...                              # ölçüm; dosya yazmaz
 ```
 
@@ -145,17 +158,30 @@ With an installed Turkish model (`-m`), the gain grows on short documents and me
 - **CMX:** a mixer with 11 contexts. They cover words (with Turkish `İ/ı` folding), the field one line above, the column, a match model and binary record length. Two mixing layers and SSE follow.
 - **Planner:** cuts the file at 64 KiB boundaries and picks the smallest of raw, zstd, D1/D2 numeric delta and CMX for each part. The output is never larger than `zstd + 32 bytes`.
 - **Installed model (codec 8):** CMX pre-trained on Turkish text. The file carries the model's CRC and is refused if the model is missing.
-- **Independent message mode (`efex mc` / `efex mx`):** every line is one message and starts from the same immutable model, so losing or reordering one message never breaks the others. Without a model file the built-in text is used. On 3,000 held-out test messages (118,651 bytes, each message coded on its own):
+- **Message mode (`efex mc` / `efex mx`):** every line is one message. Without a model file the built-in text is used.
+  - *Fixed* (default): every message starts from the same immutable model, so losing or reordering a message never breaks the others.
+  - *Adaptive* (`-k K`): every K messages both ends learn the messages they both hold, in the same order. In the library this is `Channel::learn`, called with the messages the receiver acknowledged; a lost message is never learnt, so the two models stay identical. Each record names its epoch by a tag of the CRC chain over the learnt messages, and records of another epoch are refused. Learning stops at 1 MiB.
+  - Compact records: one mode/epoch byte and the payload. A `\n` coded at the end of the message takes the place of a length field.
+
+  On 3,000 held-out test messages (118,651 bytes, one record per message):
 
   | Method | Bytes |
   |---|---:|
   | Brotli‑11 | 129,028 |
   | zstd‑19, magicless frames, built-in text as dictionary | 117,148 |
-  | **EFEX, built-in text (no model file)** | **63,062** |
-  | zstd‑19, magicless frames, 64 KB message text as dictionary | 96,666 |
-  | **EFEX, the same 64 KB text as model (`-m`)** | **46,475** |
+  | **EFEX, fixed, built-in text** | **54,086** |
+  | zstd‑19, dictionary refreshed with the learnt messages every 50 | 93,931 |
+  | **EFEX, `-k 50`, built-in text** | **37,363** |
+  | zstd‑19, 64 KB message text as dictionary | 96,666 |
+  | **EFEX, fixed, the same 64 KB text as model (`-m`)** | **36,778** |
+  | **EFEX, `-k 50`, the same model** | **34,672** |
 
-  Encoding plus decoding takes about 3.5 ms per message, mostly for copying the trained model. Message records carry no checksum: a damaged record sometimes decodes without an error but to the wrong text. When integrity matters, encrypt the file with `-r` or `-p`; age catches every change.
+  On 679 out-of-domain messages: fixed 25,602, `-k 50` 21,465; zstd adapted the same way 41,596.
+
+  Encoding or decoding takes under 1 ms per message, because after each message the model returns to its start by copying back only the entries that message touched. The self-test compares the restored state with the base byte for byte. Memory is about 50 MB. The trained built-in model is cached.
+
+  **Integrity:** message records carry no checksum. In testing, 11% of truncated compact records and 9% of single-bit errors decoded without an error to the wrong text. Integrity has to come from the transport: encrypt the file with `-r`/`-p`, or carry messages under authenticated encryption. The 7-bit epoch tag of a compact record catches records of an earlier epoch 127 times in 128. To be certain that both ends learnt the same messages, compare the 32-bit `chain` after `learn` in the acknowledgements.
+  - `.efm` files written by the first 3.2 release (version 1) still decode.
 - **Bounded reader:** checks CRCs, offsets, the window size and canonical termination. In testing, corrupted files were either rejected or still decoded correctly.
 - **EFEX 3.0 compatibility:** files written with `-rev1` are byte-identical to the 3.0 Python reference.
 - **Encryption:** the compressed file is placed inside a standard age v1 file. There is no home-made cryptography. On libsodium 1.0.23 it supports post-quantum hybrid keys (ML-KEM-768 + X25519, that is X-Wing through HPKE; the age 1.4 default), classic X25519 keys and scrypt passphrases. All 110 non-armored C2SP test vectors pass, including 18 hybrid ones. Files open both ways with the reference `age` 1.4 with either key type, and wrong keys, wrong passphrases and damaged files are rejected. Mixing hybrid and classic recipients in one file is refused, because it would undo the post-quantum protection.
@@ -182,7 +208,7 @@ efex c -solid ...                       # one part: smallest output, no parallel
 efex keygen key.txt                     # post-quantum hybrid key (age1pq...); X25519 with -classic
 efex c -r age1... in.md out.age         # compress and encrypt; decrypt with: efex d -i key.txt out.age back.md
 efex c -p in.md out.age                 # passphrase (EFEX_PASSPHRASE, or asked on the terminal)
-efex mc messages.txt messages.efm       # every line is an independent message; decode: efex mx messages.efm back.txt
+efex mc [-k 50] messages.txt messages.efm   # every line is a message; -k 50: learn every 50. Decode: efex mx messages.efm back.txt
 efex b files...                         # benchmark; writes no files
 ```
 

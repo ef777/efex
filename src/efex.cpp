@@ -25,7 +25,8 @@ static int usage() { std::cerr <<
     "efex d [-m model.efx] [-j N] [-f] [-i identity.txt] [-p] in out\n"
     "efex keygen [-classic] identity.txt  (post-quantum ML-KEM-768 + X25519 key, or X25519 with -classic; prints the public key)\n"
     "efex t file... | efex l file | efex b file...\n"
-    "efex mc [-m model.efx] lines.txt out.efm | efex mx [-m model.efx] in.efm lines.txt  (each line is an independent message)\n"
+    "efex mc [-m model.efx] [-k K] lines.txt out.efm | efex mx [-m model.efx] in.efm lines.txt\n"
+    "  each line is a message; -k K: both ends learn every K messages (adaptive, records name their epoch)\n"
     "-mid: six-context model, about twice as fast. -solid: one CMX part up to 16 MiB (default 1 MiB parts decode in parallel).\n"
     "Files over one part: long repeats across parts become references first (-nodedup turns this off).\n"
     "-p reads the passphrase from EFEX_PASSPHRASE or asks on the terminal. Encrypted output is a standard age v1 file.\n"; return 2; }
@@ -43,13 +44,13 @@ static std::vector<std::string> key_lines(const std::string& p) { std::vector<st
     while (std::getline(f, t)) { while (!t.empty() && (t.back() == '\r' || t.back() == ' ')) t.pop_back(); if (!t.empty() && t[0] != '#') o.push_back(t); } return o; }
 
 int main(int c, char** v) { try {
-    if (c < 3) return usage(); std::string cmd = v[1]; Options o; Limits L; bool force = false, pass = false, classic = false; Bytes prior; std::vector<std::string> a, rec, ids;
+    if (c < 3) return usage(); std::string cmd = v[1]; Options o; Limits L; bool force = false, pass = false, classic = false; size_t kk = 0; Bytes prior; std::vector<std::string> a, rec, ids;
     for (int i = 2; i < c; i++) { std::string s = v[i]; const bool more = i + 1 < c;
         if (s == "-fast") o.archive = false; else if (s == "-mid") o.mid = true; else if (s == "-solid") o.part = PART2; else if (s == "-nodedup") o.dedup = false; else if (s == "-part" && more) o.part = size_t(std::clamp(atoi(v[++i]), 64, 16384)) * 1024 / GRID * GRID; else if (s == "-full") o.full = true; else if (s == "-rev1") o.rev = 1, o.exact = true; else if (s == "-exact") o.exact = true; else if (s == "-f") force = true;
         else if (s == "-m" && more) { prior = load(v[++i]); if (prior.size() > 4 && !memcmp(prior.data(), "EFX3", 4)) prior = unpack(prior.data(), prior.size()); if (prior.empty() || prior.size() > PRIOR_MAX) throw Error("model size"); o.prior = L.prior = &prior; }
         else if (s == "-j" && more) o.threads = L.threads = unsigned(std::max(1, atoi(v[++i])));
         else if (s == "-r" && more) rec.push_back(v[++i]); else if (s == "-R" && more) { for (auto& k : key_lines(v[++i])) rec.push_back(k); }
-        else if (s == "-i" && more) { for (auto& k : key_lines(v[++i])) ids.push_back(k); } else if (s == "-p") pass = true; else if (s == "-classic") classic = true; else a.push_back(s); }
+        else if (s == "-i" && more) { for (auto& k : key_lines(v[++i])) ids.push_back(k); } else if (s == "-p") pass = true; else if (s == "-classic") classic = true; else if (s == "-k" && more) kk = size_t(std::clamp(atoi(v[++i]), 1, 1000000)); else a.push_back(s); }
     auto now = [] { return std::chrono::steady_clock::now(); }; auto sec = [](auto d) { return std::chrono::duration<double>(d).count(); };
 #ifdef EFEX_AGE
     auto seal = [&](const Bytes& y) { if (rec.empty() && !pass) return y; std::vector<age::Recipient> to; for (auto& r : rec) to.push_back(age::parse_recipient(r));
@@ -71,20 +72,26 @@ int main(int c, char** v) { try {
     if (cmd == "d" && a.size() == 2) { Bytes y = unseal(load(a[0])); save(a[1], unpack(y.data(), y.size(), L), force); return 0; }
     if (cmd == "t") { for (auto& f : a) { Bytes y = unseal(load(f)); std::cout << f << " OK " << unpack(y.data(), y.size(), L).size() << "\n"; } return 0; }
     if (cmd == "l" && a.size() == 1) { Bytes y = unseal(load(a[0])); Parsed p = parse(y.data(), y.size(), L); std::cout << "rev " << p.rev << " kind " << p.kind << " raw " << p.raw << "\n"; for (auto& r : p.rows) std::cout << r.off << " " << r.poff << " codec " << int(r.codec) << "\n"; return 0; }
-    if ((cmd == "mc" || cmd == "mx") && a.size() == 2) { // message mode: every line is one record that decodes on its own
-        static const char MG[5] = {'E', 'F', 'X', 'M', 1}; const Prior pr(prior.empty() ? builtin_b1() : prior); Session ss(pr); Bytes x = load(a[0]), out;
+    if ((cmd == "mc" || cmd == "mx") && a.size() == 2) { // message mode: every line is one record
+        // file: "EFXM" 1, records of fixed-model messages (mode 3, read only); or "EFXM" 2 model_id:u16le K, channel records,
+        // where both ends learn every K messages in file order (K = 0: never). Each record is a varint length and the record.
+        const Bytes& text = prior.empty() ? builtin_b1() : prior; Bytes x = load(a[0]), out;
         auto put = [&](size_t n) { while (n >= 128) { out.push_back(u8(n | 128)); n >>= 7; } out.push_back(u8(n)); };
-        if (cmd == "mc") { out.assign(MG, MG + 5); size_t msgs = 0, i = 0;
-            while (i < x.size()) { size_t j = i; while (j < x.size() && x[j] != '\n') j++; Bytes m(x.begin() + long(i), x.begin() + long(j)), y = ss.encode(m);
-                if (ss.decode(y) != m) throw Error("self check failed"); put(y.size()); out.insert(out.end(), y.begin(), y.end()); msgs++; i = j + 1; }
+        auto varint = [](const Bytes& b, size_t& i) { size_t n = 0; for (int k = 0;; k++) { if (k == 4 || i == b.size()) throw Error("message file: length"); u8 c = b[i++]; n |= size_t(c & 127) << (7 * k); if (c < 128) return n; } };
+        std::unique_ptr<Prior> pr; std::unique_ptr<Session> ss; std::unique_ptr<Channel> ch; std::vector<Bytes> recent;
+        auto open_model = [&](int ver) { if (ver == 2) ch = std::make_unique<Channel>(text); else { pr = std::make_unique<Prior>(text); ss = std::make_unique<Session>(*pr); } };
+        auto enc = [&](const Bytes& m) { return ch ? ch->encode(m) : ss->encode(m); }; auto dec = [&](const Bytes& r) { return ch ? ch->decode(r) : ss->decode(r); };
+        auto after = [&](const Bytes& m, size_t k) { if (!ch || !k) return; recent.push_back(m); if (recent.size() == k) { ch->learn(recent); recent.clear(); } };
+        if (cmd == "mc") { open_model(2); out = {'E', 'F', 'X', 'M', 2, u8(ch->id), u8(ch->id >> 8)}; put(kk); size_t msgs = 0, i = 0;
+            while (i < x.size()) { size_t j = i; while (j < x.size() && x[j] != '\n') j++; Bytes m(x.begin() + long(i), x.begin() + long(j)), y = enc(m);
+                if (dec(y) != m) throw Error("self check failed"); put(y.size()); out.insert(out.end(), y.begin(), y.end()); after(m, kk); msgs++; i = j + 1; }
             if (!x.empty() && x.back() != '\n') out.push_back(0); // marks a last line without a line end
-            save(a[1], seal(out), force); std::cout << msgs << " messages, " << x.size() << " -> " << out.size() << " bytes (model " << pr.id << ")\n"; return 0; }
-        x = unseal(x); if (x.size() < 5 || memcmp(x.data(), MG, 5)) throw Error("not an EFEX message file");
-        size_t i = 5; bool noeol = false;
+            save(a[1], seal(out), force); std::cout << msgs << " messages, " << x.size() << " -> " << out.size() << " bytes" << (kk ? ", learning every " + std::to_string(kk) + " messages" : std::string()) << "\n"; return 0; }
+        x = unseal(x); if (x.size() < 5 || memcmp(x.data(), "EFXM", 4) || (x[4] != 1 && x[4] != 2)) throw Error("not an EFEX message file");
+        size_t i = 5, k = 0; open_model(x[4]); if (x[4] == 2) { if (x.size() < 8 || u16(x[5] | x[6] << 8) != ch->id) throw Error("message file: made with another model"); i = 7; k = varint(x, i); if (k > 1000000) throw Error("message file: interval"); } bool noeol = false;
         while (i < x.size()) { if (i + 1 == x.size() && x[i] == 0) { noeol = true; break; }
-            size_t n = 0; for (int k = 0;; k++) { if (k == 4 || i == x.size()) throw Error("message file: length"); u8 b = x[i++]; n |= size_t(b & 127) << (7 * k); if (b < 128) break; }
-            if (!n || n > x.size() - i) throw Error("message file: truncated"); Bytes m = ss.decode(Bytes(x.begin() + long(i), x.begin() + long(i + n))); i += n;
-            out.insert(out.end(), m.begin(), m.end()); out.push_back('\n'); }
+            const size_t n = varint(x, i); if (!n || n > x.size() - i) throw Error("message file: truncated"); Bytes m = dec(Bytes(x.begin() + long(i), x.begin() + long(i + n))); i += n;
+            out.insert(out.end(), m.begin(), m.end()); out.push_back('\n'); after(m, k); }
         if (noeol && !out.empty()) out.pop_back(); save(a[1], out, force); return 0; }
     if (cmd == "b") { for (auto& f : a) { Bytes x = load(f); Report r; auto t0 = now(); Bytes y = pack(x, o, &r); auto t1 = now(); bool ok = unpack(y.data(), y.size(), L) == x; auto t2 = now();
         printf("%s %zu %zu %s %.3f %.3f %zu %s\n", f.substr(f.find_last_of("/\\") + 1).c_str(), x.size(), y.size(), r.kind >= 2 ? r.codecs.c_str() : r.kind ? "Z" : "R", sec(t1 - t0), sec(t2 - t1), r.tried, ok ? "ok" : "FAIL"); fflush(stdout); if (!ok) return 1; } return 0; }

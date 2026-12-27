@@ -44,16 +44,16 @@ inline const Bytes& builtin_b1() { static const Bytes t = [] { Bytes x(B1_N); si
         if (ZSTD_isError(n) || n != B1_N || crc32(x) != B1_CRC) throw Error("builtin prior: damaged"); return x; }(); return t; }
 // The trained B1 model is cached on disk ($EFEX_CACHE, else $XDG_CACHE_HOME/efex, ~/.cache/efex or %LOCALAPPDATA%\efex):
 // about 12 MiB per table size, read in milliseconds instead of retraining. EFEX_CACHE=off disables it.
-inline std::string b1_cache_path(int bits, u32 flags) { std::string d; auto env = [](const char* k) { const char* v = std::getenv(k); return v ? std::string(v) : std::string(); };
+inline std::string b1_cache_path(int bits, u32 flags, const char* tag = "b1") { std::string d; auto env = [](const char* k) { const char* v = std::getenv(k); return v ? std::string(v) : std::string(); };
     if (!(d = env("EFEX_CACHE")).empty()) { if (d == "off") return {}; } else if (!(d = env("XDG_CACHE_HOME")).empty()) d += "/efex"; else if (!(d = env("LOCALAPPDATA")).empty()) d += "\\efex"; else if (!(d = env("HOME")).empty()) d += "/.cache/efex"; else return {};
-    std::error_code ec; std::filesystem::create_directories(d, ec); char b[96]; snprintf(b, sizeof b, "/b1-%08x-%d-%u-s%zu.state", B1_CRC, bits, flags, sizeof(Model)); return d + b; }
-inline bool b1_cache_load(Model& m, int bits, u32 flags) { const std::string p = b1_cache_path(bits, flags); if (p.empty()) return false;
+    std::error_code ec; std::filesystem::create_directories(d, ec); char b[96]; snprintf(b, sizeof b, "/%s-%08x-%d-%u-s%zu.state", tag, B1_CRC, bits, flags, sizeof(Model)); return d + b; }
+inline bool b1_cache_load(Model& m, int bits, u32 flags, const char* tag = "b1") { const std::string p = b1_cache_path(bits, flags, tag); if (p.empty()) return false;
     std::error_code ec; const auto sz = std::filesystem::file_size(p, ec); if (ec || sz < 8 || sz > (u64(256) << 20)) return false;
     FILE* f = fopen(p.c_str(), "rb"); if (!f) return false; std::vector<u8> d(static_cast<size_t>(sz)); const bool rd = fread(d.data(), 1, d.size(), f) == d.size(); fclose(f);
     if (!rd || memcmp(d.data(), "EFXS", 4) || (u32(d[4]) | u32(d[5]) << 8 | u32(d[6]) << 16 | u32(d[7]) << 24) != crc32(d.data() + 8, d.size() - 8)) return false;
     if (state_load(m, d.data() + 8, d.size() - 8)) return true;
     m = Model(m.hist.size(), bits, 0, flags); return false; }  // a rejected state may have overwritten part of m: rebuild it
-inline void b1_cache_save(Model& m, int bits, u32 flags) { const std::string p = b1_cache_path(bits, flags); if (p.empty()) return; std::vector<u8> s = state_save(m);
+inline void b1_cache_save(Model& m, int bits, u32 flags, const char* tag = "b1") { const std::string p = b1_cache_path(bits, flags, tag); if (p.empty()) return; std::vector<u8> s = state_save(m);
     const u32 sc = crc32(s.data(), s.size()); Bytes h{'E', 'F', 'X', 'S', u8(sc), u8(sc >> 8), u8(sc >> 16), u8(sc >> 24)}; const std::string t = p + "." + std::to_string(std::random_device{}()) + ".tmp";
     FILE* f = fopen(t.c_str(), "wb"); if (!f) return; bool ok = fwrite(h.data(), 1, h.size(), f) == h.size() && fwrite(s.data(), 1, s.size(), f) == s.size(); ok = fclose(f) == 0 && ok;
     std::error_code ec; if (ok) std::filesystem::rename(t, p, ec); if (!ok || ec) std::filesystem::remove(t, ec); }
