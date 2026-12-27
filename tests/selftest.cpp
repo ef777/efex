@@ -30,7 +30,7 @@ int main(int c, char** v) {
     { Options o; o.archive = false; for (size_t n : {(1u << 20) - 1, 1u << 20, (1u << 20) + 1}) { Bytes x(n); for (auto& q : x) q = u8(rnd(4) + '0'); Bytes y = pack(x, o); CHECK(unpack(y.data(), y.size()) == x); } }
     for (int i = 0; i < 2000; i++) { Bytes x(rnd(400)); for (auto& q : x) q = u8(rnd(3) ? "0123456789\n\xff,-"[rnd(14)] : rnd(256)); for (int d : {1, 2}) CHECK(num_inverse(num_forward(x, d), d, x.size()) == x); }
     // corrupt files: every truncation, single bit flips with repaired header/index CRC, random payload damage
-    Bytes doc(big.begin(), big.begin() + 3000); std::vector<Bytes> files; for (Codec k : {RAW, ZSTD, D1Z, D2Z, CM7, CMX, D1X, D2X, CMXF, CMXB}) { Bytes idx, p = encode_part(k, doc); put(idx, 0, 8); put(idx, 0, 8); put(idx, crc32(doc), 4); idx.push_back(k); put(idx, 0, 3); Bytes h = header(2, 2, doc, idx); h.insert(h.end(), idx.begin(), idx.end()); h.insert(h.end(), p.begin(), p.end()); files.push_back(h); CHECK(unpack(h.data(), h.size()) == doc); }
+    Bytes doc(big.begin(), big.begin() + 3000); std::vector<Bytes> files; for (Codec k : {RAW, ZSTD, D1Z, D2Z, CM7, CMX, D1X, D2X, CMXF, CMXB, CMXB2}) { Bytes idx, p = encode_part(k, doc); put(idx, 0, 8); put(idx, 0, 8); put(idx, crc32(doc), 4); idx.push_back(k); put(idx, 0, 3); Bytes h = header(2, 2, doc, idx); h.insert(h.end(), idx.begin(), idx.end()); h.insert(h.end(), p.begin(), p.end()); files.push_back(h); CHECK(unpack(h.data(), h.size()) == doc); }
     { Bytes idx, p = prior_encode(big, doc); put(idx, 0, 8); put(idx, 0, 8); put(idx, crc32(doc), 4); idx.push_back(CMXP); put(idx, 0, 3); Bytes h = header(2, 2, doc, idx); h.insert(h.end(), idx.begin(), idx.end()); h.insert(h.end(), p.begin(), p.end());
       Limits Q; CHECK(rejects([&] { unpack(h.data(), h.size(), Q); })); Q.prior = &doc; CHECK(rejects([&] { unpack(h.data(), h.size(), Q); })); Q.prior = &big; CHECK(unpack(h.data(), h.size(), Q) == doc); }
     { Bytes idx, p = prior_encode2(big, doc); put(idx, 0, 8); put(idx, 0, 8); put(idx, crc32(doc), 4); idx.push_back(CMXQ); put(idx, 0, 3); Bytes h = header(2, 2, doc, idx); h.insert(h.end(), idx.begin(), idx.end()); h.insert(h.end(), p.begin(), p.end());
@@ -69,6 +69,13 @@ int main(int c, char** v) {
       Bytes pq = prior_encode2(big, txt.data(), txt.size(), 16); CHECK(prior_decode2(&big, pq.data(), pq.size(), txt.size()) == txt);
       Bytes pn = pq; pn[5] &= ~8u; CHECK(rejects([&] { prior_decode2(&big, pn.data(), pn.size(), txt.size()); }));
       Bytes e = cmx_encode(Bytes(txt.begin(), txt.end())); CHECK(cmx_decode(e.data(), e.size(), txt.size()) == txt); }
+    // codec 12 (built-in prior B2): round trip with and without the capital transform; flags other than 9 and 25 are refused;
+    // a codec 12 stream does not decode as codec 10
+    { Bytes txt = B("Ankara ve İstanbul arasında yeni bir YOL. The Quick brown fox, ÇAĞRI merkezi.\n"); for (int i = 0; i < 3; i++) txt.insert(txt.end(), txt.begin(), txt.end());
+      for (u32 cap : {0u, 16u}) { Bytes y = b1_encode_r(txt.data(), txt.size(), 0, cap, 2); CHECK(((y[1] >> 3) & 31) == (9 | cap)); CHECK(b1_decode(y.data(), y.size(), txt.size(), 2) == txt);
+          for (u8 bad : {u8(1), u8(3), u8(11), u8(17)}) { Bytes z = y; z[1] = u8((z[1] & 7) | bad << 3); CHECK(rejects([&] { b1_decode(z.data(), z.size(), txt.size(), 2); })); }
+          CHECK(rejects([&] { if (b1_decode(y.data(), y.size(), txt.size(), 1) != txt) throw std::runtime_error("other prior"); })); }
+      Bytes e = b1_encode(txt, 2); CHECK(b1_decode(e.data(), e.size(), txt.size(), 2) == txt); }
     size_t cut_tried = 0, cut_accepted = 0;
     // adaptive channel: lost messages are never learnt, both ends stay identical, other epochs and diverged ends are refused
     { Channel A(big, 4096), B(big, 4096), C(big, 4096); std::vector<Bytes> sent; size_t got = 0;

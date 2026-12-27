@@ -96,6 +96,9 @@ Ayar kararları `corpus/dev` üzerinde verildi; sonuçlar ayrılmış `corpus/te
 | Dördüncü ağırlık kümesi (order-1 seçici, 4 tür) | en iyisi −%0,13, süre +%30. Benimsenmedi |
 | Büyük harf dönüşümü (captx, yalnız kelime başı; CMX bayrak biti 15, kodek 10/11 bayrak 16) | önce tüm büyük harfler: Markdown'da kelime içi büyük harfler (`getElementById`) yüzünden +%0,44'e kadar kayıp; kelime başı varyantı kaybı kaldırdı. Gömülü önbilgi de dönüştürülünce ayrılmış veride (primebench) belge −%0,62, Markdown −%0,63. Ürün düzeyinde 139 Markdown 767.184 → 764.725, 170 belge 430.562 → 429.255, 19 büyük dosya 2.936.089 → 2.933.966; hiçbir büyük dosya %0,01'den fazla kötüleşmedi. Dönüştürülmüş uzunluk yazılmıyor: çözücü bayt bayt sayar (`captx::Count`), 1.000.000 rastgele girdide erken veya geç durma yok |
 | Her mesajda öğrenen kanal (K = 1, 2, 5, 10, 20, 50) | 42.728 – 43.302 bayt arası; K=1 yalnız %1,3 daha iyi ama 6 kat yavaş. Tatoeba cümleleri birbirinden bağımsız olduğu için sıklık belirleyici değil |
+| Gömülü önbilgi B2: 256 KiB sentetik (`synth_prior.py 256 _ 20000 0.35`), kodek 12, sabit 2^19 tablo | dev taraması (6 ayar, 40+40 dev belgesi ve 26 Markdown): B1'e göre belge −%4,1, Markdown −%1,0. Ayrılmış veride bir kez: belge 421.053 → 402.926 (primebench). Ürün düzeyinde 139 Markdown 764.725 → 759.393 (−%0,70), 170 belge 429.255 → 411.517 (−%4,13); dosya bazında en iyi 138/139 ve 169/170. Gerçek metin önbilgi (mix_256k) belgede −%12,5 ama Markdown'da +%6,5 ve gömülemez (lisans) |
+| İ'yi kelime başında `0x04` + i yapmak | belgelerde −%0,01. Benimsenmedi |
+| Karıştırıcıda satır başına öğrenme hızı | en iyisi −%0,15. Benimsenmedi |
 | Uzun tekrar ayıklama (kind 3), yalnız metin parçalarında | 8 MB Markdown (eğitim kümesinden): bkz. README. Ayrılmış Silesia birleşiminde devreye girmiyor, ayrılmış 5 MB Markdown'da tekrar az |
 | İki dilli kurulu model (`-m`, 256 KB) | 139 Markdown −%11,4 (modelsiz CMX'e göre), Türkçe belgelerde Türkçe modele göre +%5,4 |
 

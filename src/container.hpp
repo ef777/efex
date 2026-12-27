@@ -24,7 +24,7 @@ inline u32 crc32(const u8* p, size_t n) { static const auto t = [] { std::vector
     for (; i < n; i++) c = T[(c ^ p[i]) & 255] ^ (c >> 8); return ~c; }
 inline u32 crc32(const Bytes& b) { return crc32(b.data(), b.size()); }
 struct Limits { u64 max_output = u64(1) << 30; u64 max_index = 1 << 20; u64 max_window = 8 << 20; unsigned threads = 4; const Bytes* prior = nullptr; };
-enum Codec : u8 { RAW, ZSTD, D1Z, D2Z, CM7, CMX, D1X, D2X, CMXP, CMXF, CMXB, CMXQ, NCODEC };
+enum Codec : u8 { RAW, ZSTD, D1Z, D2Z, CM7, CMX, D1X, D2X, CMXP, CMXF, CMXB, CMXQ, CMXB2, NCODEC };
 constexpr size_t GRID = 65536, PART1 = size_t(1) << 20, PART2 = size_t(1) << 24;
 
 inline Bytes zc(const Bytes& x, int level = 19) { Bytes y(ZSTD_compressBound(x.size())); size_t n = ZSTD_compress(y.data(), y.size(), x.data(), x.size(), level); if (ZSTD_isError(n)) throw Error("zstd encode"); y.resize(n); return y; }
@@ -66,13 +66,19 @@ inline Bytes prior_decode2(const Bytes* t, const u8* d, size_t len, size_t n) { 
 constexpr size_t BMAX = size_t(256) << 10;  // largest part coded with codec 10
 inline const Bytes& builtin_b1() { static const Bytes t = [] { Bytes x(B1_N); size_t n = ZSTD_decompress(x.data(), x.size(), B1_Z, sizeof B1_Z);
         if (ZSTD_isError(n) || n != B1_N || crc32(x) != B1_CRC) throw Error("builtin prior: damaged"); return x; }(); return t; }
+// Codec 12 (since 3.3): as codec 10 with the 256 KiB built-in prior B2 and a fixed table of 2^19 slots; payload flags must
+// hold 1 and 8, and may hold 16 (capital transform).
+#include "builtin_b2.inc"
+inline const Bytes& builtin_b2() { static const Bytes t = [] { Bytes x(B2_N); size_t n = ZSTD_decompress(x.data(), x.size(), B2_Z, sizeof B2_Z);
+        if (ZSTD_isError(n) || n != B2_N || crc32(x) != B2_CRC) throw Error("builtin prior: damaged"); return x; }(); return t; }
+inline const Bytes& builtin_prior(int pv) { return pv == 2 ? builtin_b2() : builtin_b1(); }
 // The trained B1 model is cached on disk ($EFEX_CACHE, else $XDG_CACHE_HOME/efex, ~/.cache/efex or %LOCALAPPDATA%\efex):
 // about 12 MiB per table size, read in milliseconds instead of retraining. EFEX_CACHE=off disables it.
 inline std::string cache_dir() { std::string d; auto env = [](const char* k) { const char* v = std::getenv(k); return v ? std::string(v) : std::string(); };
     if (!(d = env("EFEX_CACHE")).empty()) { if (d == "off") return {}; } else if (!(d = env("XDG_CACHE_HOME")).empty()) d += "/efex"; else if (!(d = env("LOCALAPPDATA")).empty()) d += "\\efex"; else if (!(d = env("HOME")).empty()) d += "/.cache/efex"; else return {};
     std::error_code ec; std::filesystem::create_directories(d, ec); return d; }
-inline std::string b1_cache_path(int bits, u32 flags, const char* tag = "b1") { const std::string d = cache_dir(); if (d.empty()) return {};
-    char b[96]; snprintf(b, sizeof b, "/%s-%08x-%d-%u-s%zu.state", tag, B1_CRC, bits, flags, sizeof(Model)); return d + b; }
+inline std::string b1_cache_path(int bits, u32 flags, const char* tag = "b1", u32 crc = B1_CRC) { const std::string d = cache_dir(); if (d.empty()) return {};
+    char b[96]; snprintf(b, sizeof b, "/%s-%08x-%d-%u-s%zu.state", tag, crc, bits, flags, sizeof(Model)); return d + b; }
 // State file: "EFXS" | crc32 of the rest | key bytes | state. A wrong key, length, checksum or shape refuses the file.
 inline bool state_file_load(Model& m, const std::string& p, const Bytes& key = {}) { if (p.empty()) return false;
     std::error_code ec; const auto sz = std::filesystem::file_size(p, ec); if (ec || sz < 8 || sz > (u64(256) << 20)) return false;
@@ -80,13 +86,13 @@ inline bool state_file_load(Model& m, const std::string& p, const Bytes& key = {
     if (!rd || d.size() < 8 + key.size() || memcmp(d.data(), "EFXS", 4) || (u32(d[4]) | u32(d[5]) << 8 | u32(d[6]) << 16 | u32(d[7]) << 24) != crc32(d.data() + 8, d.size() - 8)) return false;
     if (!key.empty() && memcmp(d.data() + 8, key.data(), key.size())) return false;
     return state_load(m, d.data() + 8 + key.size(), d.size() - 8 - key.size()); }  // false: m may be partly overwritten, the caller rebuilds it
-inline bool b1_cache_load(Model& m, int bits, u32 flags, const char* tag = "b1") { if (state_file_load(m, b1_cache_path(bits, flags, tag))) return true;
+inline bool b1_cache_load(Model& m, int bits, u32 flags, const char* tag = "b1", u32 crc = B1_CRC) { if (state_file_load(m, b1_cache_path(bits, flags, tag, crc))) return true;
     m = Model(m.hist.size() - 8, bits, 0, flags); return false; }
 inline void state_file_save(Model& m, const std::string& p, const Bytes& key = {}) { if (p.empty()) return; std::vector<u8> s = key; std::vector<u8> st = state_save(m); s.insert(s.end(), st.begin(), st.end());
     const u32 sc = crc32(s.data(), s.size()); Bytes h{'E', 'F', 'X', 'S', u8(sc), u8(sc >> 8), u8(sc >> 16), u8(sc >> 24)}; const std::string t = p + "." + std::to_string(std::random_device{}()) + ".tmp";
     FILE* f = fopen(t.c_str(), "wb"); if (!f) return; bool ok = fwrite(h.data(), 1, h.size(), f) == h.size() && fwrite(s.data(), 1, s.size(), f) == s.size(); ok = fclose(f) == 0 && ok;
     std::error_code ec; if (ok) std::filesystem::rename(t, p, ec); if (!ok || ec) std::filesystem::remove(t, ec); }
-inline void b1_cache_save(Model& m, int bits, u32 flags, const char* tag = "b1") { state_file_save(m, b1_cache_path(bits, flags, tag)); }
+inline void b1_cache_save(Model& m, int bits, u32 flags, const char* tag = "b1", u32 crc = B1_CRC) { state_file_save(m, b1_cache_path(bits, flags, tag, crc)); }
 // Installed models (codecs 8 and 11): one trained base per model, table size and flags in the process, and on disk for tables
 // up to 2^20 slots. The key holds the model's length, CRC-32 and FNV-1a 64, and is checked against the model given with -m.
 inline u64 fnv64(const Bytes& t) { u64 h = 1469598103934665603ull; for (u8 c : t) { h ^= c; h *= 1099511628211ull; } return h; }
@@ -101,34 +107,35 @@ inline std::unique_ptr<Model> prior_model(const Bytes& t, size_t n, int bits, u3
 // Payload flags: bit 11 must be set (Markdown line context); bit 12 = table of 2^B1_WIDE slots, set exactly when that is
 // larger than the 3.2 rule. The model itself sees only bit 11.
 constexpr int B1_WIDE = 19;
-inline u32 b1_table_flag(size_t n) { return Model::pick_bits(builtin_b1().size() + n) < B1_WIDE ? 2u : 0u; }
+inline u32 b1_table_flag(size_t n, int pv = 1) { return pv == 1 && Model::pick_bits(builtin_b1().size() + n) < B1_WIDE ? 2u : 0u; }
 // Flag 16: the part is capital-transformed, and the base is trained on the transformed prior (its own cache file).
-inline const Bytes& builtin_b1_cap() { static const Bytes t = cap_forward(builtin_b1().data(), builtin_b1().size()); return t; }
-inline std::unique_ptr<Model> b1_model(size_t n, u32 rec, u32 flags) { const int bits = flags & 2 ? B1_WIDE : Model::pick_bits(builtin_b1().size() + n); flags &= 25;
-    const Bytes& t = flags & 16 ? builtin_b1_cap() : builtin_b1();
-    static std::mutex mu; static std::map<std::pair<int, u32>, std::unique_ptr<Model>> base; std::lock_guard g(mu); auto& b = base[{bits, flags}];
-    if (!b) { b = std::make_unique<Model>(t.size() + (flags & 16 ? 2 : 1) * BMAX + 8, bits, 0, flags); if (!b1_cache_load(*b, bits, flags)) { model_train(*b, t.data(), t.size()); b1_cache_save(*b, bits, flags); } }
+inline const Bytes& builtin_prior_cap(int pv) { static const Bytes t1 = cap_forward(builtin_b1().data(), builtin_b1().size()), t2 = cap_forward(builtin_b2().data(), builtin_b2().size()); return pv == 2 ? t2 : t1; }
+inline std::unique_ptr<Model> b1_model(size_t n, u32 rec, u32 flags, int pv = 1) { const int bits = pv == 2 || flags & 2 ? B1_WIDE : Model::pick_bits(builtin_b1().size() + n); flags &= 25;
+    const Bytes& t = flags & 16 ? builtin_prior_cap(pv) : builtin_prior(pv); const u32 crc = pv == 2 ? B2_CRC : B1_CRC;
+    static std::mutex mu; static std::map<std::tuple<int, int, u32>, std::unique_ptr<Model>> base; std::lock_guard g(mu); auto& b = base[{pv, bits, flags}];
+    if (!b) { b = std::make_unique<Model>(t.size() + (flags & 16 ? 2 : 1) * BMAX + 8, bits, 0, flags); if (!b1_cache_load(*b, bits, flags, "b1", crc)) { model_train(*b, t.data(), t.size()); b1_cache_save(*b, bits, flags, "b1", crc); } }
     auto m = std::make_unique<Model>(*b); m->rec = rec; m->predict(); return m; }
-inline Bytes b1_encode_r(const u8* d, size_t n, u32 rec, u32 cap = 0) { const u32 fl = 9 | b1_table_flag(n) | cap; auto m = b1_model(n, rec, fl); const u32 f = rec | fl << 11; Bytes y{u8(f), u8(f >> 8)}, b;
+inline Bytes b1_encode_r(const u8* d, size_t n, u32 rec, u32 cap = 0, int pv = 1) { const u32 fl = 9 | b1_table_flag(n, pv) | cap; auto m = b1_model(n, rec, fl, pv); const u32 f = rec | fl << 11; Bytes y{u8(f), u8(f >> 8)}, b;
     if (cap) { const Bytes t = cap_forward(d, n); b = encode_with(*m, t.data(), t.size()); } else b = encode_with(*m, d, n); y.insert(y.end(), b.begin(), b.end()); return y; }
 inline Bytes b1_encode_r(const Bytes& x, u32 rec) { return b1_encode_r(x.data(), x.size(), rec); }
-inline Bytes b1_encode(const Bytes& x) { const u32 r = find_record(x.data(), x.size()); Bytes p = b1_encode_r(x, 0);
-    if (r) { Bytes q = b1_encode_r(x, r); if (q.size() < p.size()) p = std::move(q); }
-    const u32 c = pick_cap(x, looks_text(x.data(), x.size()), [&](size_t o, size_t k, u32 fl) { return b1_encode_r(x.data() + o, k, 0, fl).size(); });
-    if (c) { Bytes q = b1_encode_r(x.data(), x.size(), 0, 16); if (q.size() < p.size()) p = std::move(q); } return p; }
-inline Bytes b1_decode(const u8* d, size_t len, size_t n) { if (len < 2 || n > BMAX) throw Error("cmxb: size"); const u32 f = u32(d[0] | d[1] << 8), r = f & 2047;
-    if (r == 1 || r > 1024) throw Error("cmxb: record length"); const u32 fl = f >> 11, g = fl & ~24u; if ((g != 1 && !(g == 3 && b1_table_flag(n))) || (fl & 16 && (r || !(fl & 8)))) throw Error("cmxb: flags");
-    auto m = b1_model(n, r, fl); return fl & 16 ? decode_cap(*m, d + 2, len - 2, n) : decode_with(*m, d + 2, len - 2, n); }
+inline Bytes b1_encode(const Bytes& x, int pv = 1) { const u32 r = find_record(x.data(), x.size()); Bytes p = b1_encode_r(x.data(), x.size(), 0, 0, pv);
+    if (r) { Bytes q = b1_encode_r(x.data(), x.size(), r, 0, pv); if (q.size() < p.size()) p = std::move(q); }
+    const u32 c = pick_cap(x, looks_text(x.data(), x.size()), [&](size_t o, size_t k, u32 fl) { return b1_encode_r(x.data() + o, k, 0, fl, pv).size(); });
+    if (c) { Bytes q = b1_encode_r(x.data(), x.size(), 0, 16, pv); if (q.size() < p.size()) p = std::move(q); } return p; }
+inline Bytes b1_decode(const u8* d, size_t len, size_t n, int pv = 1) { if (len < 2 || n > BMAX) throw Error("cmxb: size"); const u32 f = u32(d[0] | d[1] << 8), r = f & 2047;
+    if (r == 1 || r > 1024) throw Error("cmxb: record length"); const u32 fl = f >> 11, g = fl & ~24u;
+    if ((pv == 2 ? fl != 9 && fl != 25 : g != 1 && !(g == 3 && b1_table_flag(n))) || (fl & 16 && (r || !(fl & 8)))) throw Error("cmxb: flags");
+    auto m = b1_model(n, r, fl, pv); return fl & 16 ? decode_cap(*m, d + 2, len - 2, n) : decode_with(*m, d + 2, len - 2, n); }
 inline Bytes encode_part(Codec c, const Bytes& x) { switch (c) {
     case RAW: return x; case ZSTD: return zc(x); case D1Z: return zc(num_forward(x, 1)); case D2Z: return zc(num_forward(x, 2));
-    case CM7: return cm7<true>(x.data(), x.size(), x.size()); case CMX: return cmx_encode(x); case CMXF: return cmx_encode<ModelFast>(x); case CMXB: return b1_encode(x);
+    case CM7: return cm7<true>(x.data(), x.size(), x.size()); case CMX: return cmx_encode(x); case CMXF: return cmx_encode<ModelFast>(x); case CMXB: return b1_encode(x); case CMXB2: return b1_encode(x, 2);
     default: { Bytes t = num_forward(x, c == D1X ? 1 : 2), o; for (int k = 0; k < 4; k++) o.push_back(u8(t.size() >> (8 * k))); Bytes y = cmx_encode(t); o.insert(o.end(), y.begin(), y.end()); return o; } } }
 inline Bytes decode_part(u8 c, const u8* d, size_t len, size_t n, const Limits& L) { const u64 mid = 4 + 7 * u64(n); switch (c) {
     case RAW: if (len != n) throw Error("raw: length"); return Bytes(d, d + len);
     case ZSTD: return zd(d, len, n, L, true); case D1Z: case D2Z: return num_inverse(zd(d, len, mid, L, false), c - 1, n);
     case CM7: return cm7<false>(d, len, n); case CMX: return cmx_decode(d, len, n); case CMXF: return cmx_decode<ModelFast>(d, len, n);
     case D1X: case D2X: { if (len < 4) throw Error("dx: short"); u64 t = u64(d[0]) | u64(d[1]) << 8 | u64(d[2]) << 16 | u64(d[3]) << 24; if (t > mid) throw Error("dx: length"); return num_inverse(cmx_decode(d + 4, len - 4, size_t(t)), c == D1X ? 1 : 2, n); }
-    case CMXP: return prior_decode(L.prior, d, len, n); case CMXQ: return prior_decode2(L.prior, d, len, n); case CMXB: return b1_decode(d, len, n);
+    case CMXP: return prior_decode(L.prior, d, len, n); case CMXQ: return prior_decode2(L.prior, d, len, n); case CMXB: return b1_decode(d, len, n); case CMXB2: return b1_decode(d, len, n, 2);
     default: throw Error("unknown codec"); } }
 
 inline void put(Bytes& o, u64 v, int n) { for (int i = 0; i < n; i++) o.push_back(u8(v >> (8 * i))); }
@@ -210,11 +217,11 @@ inline Cand best_part(const Bytes& x, const Options& o, std::atomic<size_t>& tri
     if (o.mid) { offer(CMXF); return b; }  // balanced profile: the six-context model only
     const bool primed = o.prior && x.size() <= PART1;
     auto offer_prior = [&] { if (!primed) return; tried++; Bytes y = prior_encode2(*o.prior, x); if (y.size() < b.y.size()) b = {CMXQ, std::move(y)}; };
-    if (o.full) { for (Codec c : {CMX, D1X, D2X}) offer(c); if (x.size() <= BMAX) offer(CMXB); offer_prior(); return b; }
+    if (o.full) { for (Codec c : {CMX, D1X, D2X}) offer(c); if (x.size() <= BMAX) offer(CMXB2); offer_prior(); return b; }
     size_t z = zc(x, 3).size(), d1 = zc(num_forward(x, 1), 3).size(), d2 = zc(num_forward(x, 2), 3).size(), d = std::min(d1, d2);
     if (z * 100 > x.size() * 99 && d * 100 > x.size() * 99) { // near incompressible: try a 64 KiB CMX probe first
         Bytes s(x.begin(), x.begin() + std::min(x.size(), GRID)); if (cmx_encode(s).size() * 1000 > s.size() * 995) return b; }
-    offer(CMX); if (x.size() <= BMAX) offer(CMXB); if (d * 100 < z * 97) offer(d1 <= d2 ? D1X : D2X); // zstd probes mispredict CMX on delta data, so CMX always runs
+    offer(CMX); if (x.size() <= BMAX) offer(CMXB2); if (d * 100 < z * 97) offer(d1 <= d2 ? D1X : D2X); // zstd probes mispredict CMX on delta data, so CMX always runs
     if (b.c != RAW) offer_prior();
     return b; }
 

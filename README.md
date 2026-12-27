@@ -12,12 +12,12 @@ Bütün dosyalar ayar sırasında hiç kullanılmamış, ayrılmış test kümes
 
 | Küme | zstd‑19 | Brotli‑11 | xz‑9e | PPMd o6 | zpaq ‑m5 | kanzi ‑l9 | **EFEX** | En iyi rakibe göre |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| 139 ayrı Markdown dosyası, 3,07 MB | 1.005.970 | 906.887 | 997.336 | 847.574 | 964.710 | 881.108 | **764.725** | −%9,8 |
-| 170 Türkçe belge, 1,58 MB | 586.931 | 556.563 | 599.128 | 487.108 | — | — | **429.255** | −%11,9 |
+| 139 ayrı Markdown dosyası, 3,07 MB | 1.005.970 | 906.887 | 997.336 | 847.574 | 964.710 | 881.108 | **759.393** | −%10,4 |
+| 170 Türkçe belge, 1,58 MB | 586.931 | 556.563 | 599.128 | 487.108 | — | — | **411.517** | −%15,5 |
 | 5 birleşik Markdown deposu, 5,05 MB | 1.122.188 | 1.069.691 | 1.091.692 | 1.025.989 | 870.683 | 900.237 | **838.441** | −%3,7 |
 | 14 dosya: log, CSV, Silesia, Türkçe Vikipedi; 12,3 MB | 2.980.901 | 2.759.113 | 2.722.856 | 2.516.183 | 2.167.612 | 2.181.879 | **2.104.236** | −%2,9 |
 
-İlk iki satırdaki büyük farkın kaynağı **gömülü önbilgi** (kodek 10). EFEX'in içinde 64 KiB'lik iki dilli bir başlangıç metni var; 256 KiB'a kadar olan parçalar, bu metinle eğitilmiş modelin bir kopyasından başlar. Bu, Brotli'nin gömülü sözlüğüne benzer bir yöntem. Adil kıyas için zstd‑19'a aynı metni sözlük olarak verdik: EFEX Markdown'da yine %20,7 (967.970'e karşı), Türkçe belgelerde %21,2 (547.371'e karşı) daha küçük. Dosya bazında EFEX, 139 Markdown dosyasının 137'sinde ve 170 Türkçe belgenin 168'inde en iyi; 3.1'de bu sayı Markdown'da 62/139'du. zpaq ve kanzi Türkçe belgelerde ölçülmedi.
+İlk iki satırdaki büyük farkın kaynağı **gömülü önbilgi** (kodek 12; 3.2'de kodek 10). EFEX'in içinde 256 KiB'lik sentetik, iki dilli bir başlangıç metni var; 256 KiB'a kadar olan parçalar, bu metinle eğitilmiş modelin bir kopyasından başlar. Bu, Brotli'nin gömülü sözlüğüne benzer bir yöntem. Adil kıyas için zstd‑19'a aynı 256 KiB metni sözlük olarak verdik: EFEX Markdown'da yine %20,7 (958.054'e karşı), Türkçe belgelerde %21,7 (525.614'e karşı) daha küçük. Dosya bazında EFEX, 139 Markdown dosyasının 138'inde ve 170 Türkçe belgenin 169'unda en iyi; 3.1'de bu sayı Markdown'da 62/139'du. zpaq ve kanzi Türkçe belgelerde ölçülmedi.
 
 Kurulu bir Türkçe modelle (`-m`), kısa belge ve mesajlarda kazanç büyüyor. Modelin boyutu aşağıdaki sayılara dahil değil, çünkü bir kez kurulur.
 
@@ -29,7 +29,7 @@ Kurulu bir Türkçe modelle (`-m`), kısa belge ve mesajlarda kazanç büyüyor.
 **Dürüst notlar**
 
 - Gömülü metin gerçek bir belge değil. Eğitim kümesindeki kelime ve kelime çifti sıklıklarından üretilmiş rastgele cümleler ve elle yazılmış Markdown iskeletlerinden oluşuyor; kaynak metinlerden cümle kopyalanmadı. Lisansı temiz olsun diye seçildi; gerçek metin ayar kümesinde 1 puan daha iyiydi.
-- Gömülü model ilk kullanımda 64 KiB üzerinde eğitilir. Bu, küçük bir dosyanın açılmasına yaklaşık 0,5 saniye ekler. Eğitilmiş hâl önbelleğe yazılır (yaklaşık 37 MiB, `~/.cache/efex`); sonraki açılışlar yaklaşık 0,25 saniyeye iner. `EFEX_CACHE=off` önbelleği kapatır. Önbellek dosyası bozuksa yok sayılır ve model yeniden eğitilir.
+- Gömülü model ilk kullanımda 256 KiB üzerinde eğitilir; ilk açılış yaklaşık 0,8 saniye sürer. Eğitilmiş hâl önbelleğe yazılır (düz ve büyük harf dönüşümlü iki dosya, her biri yaklaşık 40 MiB, `~/.cache/efex`); sonraki açılışlar yaklaşık 0,16 saniye sürer. `EFEX_CACHE=off` önbelleği kapatır. Önbellek dosyası bozuksa yok sayılır ve model yeniden eğitilir.
 - Büyük dosyalarda öncülük hâlâ dar (%3 civarı). Karma tablosu artık bayt başına 3 slot ayırır (3.2'de 1,5) ve 2^22 slota kadar büyür (3.2'de 2^20); gömülü önbilgili parçalarda tablo 2^19 slottur (3.2'de 2^17). Yükte bir bayrak biti bunu belirtir, eski dosyalar aynen açılır. Kazanç küçük dosyalarda %0,7–1,3, büyük dosyalarda %0,8–1; bedeli bellek: 5 MB'lık bir dosyanın varsayılan 4 iş parçacığıyla açılması yaklaşık 550 MB kullanır.
 - Rakiplerin hızı ölçülmedi. Burada yalnız boyut karşılaştırılıyor.
 - Mesaj testi Tatoeba çeviri cümleleriyle yapıldı, gerçek sohbetlerle değil.
@@ -69,7 +69,7 @@ Kurulu bir Türkçe modelle (`-m`), kısa belge ve mesajlarda kazanç büyüyor.
 - **EFEX 3.0 uyumu:** `-rev1` ile üretilen dosyalar, 3.0 Python referansıyla bayt bayt aynıdır.
 - **Şifreleme:** sıkıştırılmış dosya, standart bir age v1 dosyasının içine konur. Kendi kripto tasarımı yoktur: libsodium 1.0.23 üzerinde kuantum sonrası hibrit anahtar (ML-KEM-768 + X25519, yani X-Wing, HPKE ile; age 1.4'ün varsayılanı), klasik X25519 anahtar ve scrypt parola desteklenir. Zırhsız 110 resmî C2SP test vektörünün hepsi geçti, 18 hibrit vektör dahil. Resmî `age` 1.4 ile her iki yönde ve her iki anahtar türüyle açılıyor; yanlış anahtar, yanlış parola ve bozuk dosya reddediliyor. Hibrit ve klasik alıcıları aynı dosyada karıştırmak reddedilir, çünkü kuantum sonrası korumayı boşa çıkarır.
 - **Profiller:** `-mid` 6 bağlamlı modeldir (kodek 9); yaklaşık 2 kat hızlıdır, çıktısı %2–11 büyüktür. 1 MiB'den büyük dosyalar varsayılan olarak 1 MiB'lik bağımsız parçalara bölünür ve paralel açılır; `-solid` bunu kapatır. Markdown satır türü bağlamı (başlık, liste, tablo sütunu, kod bloğu) metin parçalarında açılır ve küçük Markdown dosyalarında %0,5 kazandırır.
-- **Gömülü önbilgi (kodek 10):** 64 KiB'lik sentetik iki dilli metin, binary'nin içinde zstd ile sıkıştırılmış olarak durur (27,6 KB). 256 KiB'a kadar olan parçalar onunla ısıtılmış bir modelden başlar. Model dosyası gerekmez.
+- **Gömülü önbilgi (kodek 12; eski dosyalarda 10):** 256 KiB'lik sentetik iki dilli metin (B2), binary'nin içinde zstd ile sıkıştırılmış olarak durur (94 KB). Kelime ve kelime çifti sıklıklarından üretilir, hiçbir kaynak cümle kopyalanmaz; üretici ayarları dev kümesinde seçildi. 256 KiB'a kadar olan parçalar onunla ısıtılmış bir modelden başlar. Model dosyası gerekmez. 3.2'nin 64 KiB'lik B1'i, eski dosyalar açılsın diye programda duruyor.
 - **Uzun tekrar ayıklama (kind 3):** birden çok parçaya bölünen dosyalarda, kaynağı daha önceki bir parçada olan 64 bayttan uzun tekrarlar referansa çevrilir. Parçalar yine bağımsız ve paralel açılır; referanslar en sonda bellek kopyasıyla çözülür. Yalnız metin parçalarında çalışır, çünkü ikili kayıt verisinde hizayı bozup oranı düşürüyordu. 8 MB'lık bir Markdown derlemesinde 1.389.238 bayttan 1.261.076 bayta indi (−%9,2). Bu dosya eğitim kümesinden geliyor; ayrılmış 5 MB'lık Markdown derlemesinde tekrar azdı ve ayıklama hiç devreye girmedi. `-nodedup` kapatır.
 
 ## Derleme ve kullanım
@@ -131,12 +131,12 @@ Every file comes from a held-out test set that was never used for tuning. Reposi
 
 | Set | zstd‑19 | Brotli‑11 | xz‑9e | PPMd o6 | zpaq ‑m5 | kanzi ‑l9 | **EFEX** | vs. best rival |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| 139 separate Markdown files, 3.07 MB | 1,005,970 | 906,887 | 997,336 | 847,574 | 964,710 | 881,108 | **764,725** | −9.8% |
-| 170 Turkish documents, 1.58 MB | 586,931 | 556,563 | 599,128 | 487,108 | — | — | **429,255** | −11.9% |
+| 139 separate Markdown files, 3.07 MB | 1,005,970 | 906,887 | 997,336 | 847,574 | 964,710 | 881,108 | **759,393** | −10.4% |
+| 170 Turkish documents, 1.58 MB | 586,931 | 556,563 | 599,128 | 487,108 | — | — | **411,517** | −15.5% |
 | 5 concatenated Markdown repositories, 5.05 MB | 1,122,188 | 1,069,691 | 1,091,692 | 1,025,989 | 870,683 | 900,237 | **838,441** | −3.7% |
 | 14 files: logs, CSV, Silesia, Turkish Wikipedia; 12.3 MB | 2,980,901 | 2,759,113 | 2,722,856 | 2,516,183 | 2,167,612 | 2,181,879 | **2,104,236** | −2.9% |
 
-The large lead in the first two rows comes from the **built-in prior** (codec 10). EFEX carries 64 KiB of bilingual starting text, and every part up to 256 KiB starts from a copy of a model trained on it. This is similar in spirit to Brotli's built-in dictionary. For a fair comparison we gave zstd‑19 the same text as a dictionary: EFEX is still 20.7% smaller on Markdown (against 967,970) and 21.2% smaller on Turkish documents (against 547,371). File by file, EFEX is best on 137 of 139 Markdown files and 168 of 170 Turkish documents; in 3.1 it was best on 62 of the 139. zpaq and kanzi were not run on the Turkish documents.
+The large lead in the first two rows comes from the **built-in prior** (codec 12; codec 10 in 3.2). EFEX carries 256 KiB of synthetic bilingual starting text, and every part up to 256 KiB starts from a copy of a model trained on it. This is similar in spirit to Brotli's built-in dictionary. For a fair comparison we gave zstd‑19 the same 256 KiB text as a dictionary: EFEX is still 20.7% smaller on Markdown (against 958,054) and 21.7% smaller on Turkish documents (against 525,614). File by file, EFEX is best on 138 of 139 Markdown files and 169 of 170 Turkish documents; in 3.1 it was best on 62 of the 139. zpaq and kanzi were not run on the Turkish documents.
 
 With an installed Turkish model (`-m`), the gain grows on short documents and messages. The model's own size is not counted below, because it is installed once.
 
@@ -148,7 +148,7 @@ With an installed Turkish model (`-m`), the gain grows on short documents and me
 **Honest notes**
 
 - The built-in text is not a real document. It is random sentences generated from word and word-pair frequencies of the training set, plus hand-written Markdown skeletons; no sentence of any source was copied. It was chosen so that its licence is clean; real text did one point better on the tuning set.
-- The built-in model is trained on 64 KiB on first use, which adds about 0.5 s to opening a small file. The trained state is then cached (about 37 MiB, `~/.cache/efex`), and later opens take about 0.25 s. `EFEX_CACHE=off` disables the cache. A damaged cache file is ignored and the model is trained again.
+- The built-in model is trained on 256 KiB on first use, so the first open takes about 0.8 s. The trained state is then cached (a plain and a capital-transformed file, about 40 MiB each, `~/.cache/efex`), and later opens take about 0.16 s. `EFEX_CACHE=off` disables the cache. A damaged cache file is ignored and the model is trained again.
 - On large files the lead is still narrow (about 3%). The hash table now has 3 slots per input byte (1.5 in 3.2) and grows to 2^22 slots (2^20 in 3.2); parts with the built-in prior use 2^19 slots (2^17 in 3.2). A payload flag bit marks this, and old files decode unchanged. It gains 0.7–1.3% on small files and 0.8–1% on large ones; the cost is memory: decoding a 5 MB file with the default 4 threads uses about 550 MB.
 - Rival speeds were not measured. These tables compare size only.
 - The message test uses Tatoeba translation sentences, not real chat.
@@ -188,7 +188,7 @@ With an installed Turkish model (`-m`), the gain grows on short documents and me
 - **EFEX 3.0 compatibility:** files written with `-rev1` are byte-identical to the 3.0 Python reference.
 - **Encryption:** the compressed file is placed inside a standard age v1 file. There is no home-made cryptography. On libsodium 1.0.23 it supports post-quantum hybrid keys (ML-KEM-768 + X25519, that is X-Wing through HPKE; the age 1.4 default), classic X25519 keys and scrypt passphrases. All 110 non-armored C2SP test vectors pass, including 18 hybrid ones. Files open both ways with the reference `age` 1.4 with either key type, and wrong keys, wrong passphrases and damaged files are rejected. Mixing hybrid and classic recipients in one file is refused, because it would undo the post-quantum protection.
 - **Profiles:** `-mid` is a six-context model (codec 9), about twice as fast with 2–11% larger output. Files over 1 MiB are split by default into independent 1 MiB parts that decode in parallel; `-solid` turns this off. A Markdown line-kind context (heading, list, table column, code block) is used on text parts and gains 0.5% on small Markdown files.
-- **Built-in prior (codec 10):** 64 KiB of synthetic bilingual text, stored zstd-compressed inside the binary (27.6 KB). Parts up to 256 KiB start from a model warmed on it. No model file is needed.
+- **Built-in prior (codec 12; codec 10 in older files):** 256 KiB of synthetic bilingual text (B2), stored zstd-compressed inside the binary (94 KB). It is generated from word and word-pair frequencies; no source sentence is copied, and the generator settings were chosen on the dev set. Parts up to 256 KiB start from a model warmed on it. No model file is needed. The 64 KiB B1 of 3.2 stays in the program so older files still open.
 - **Long-range dedup (kind 3):** in files split into several parts, repeats longer than 64 bytes whose source lies in an earlier part become references. Parts still decode independently and in parallel; references are resolved at the end with memory copies. It runs on text parts only, because on binary record data it broke the alignment and cost ratio. On an 8 MB Markdown collection it went from 1,389,238 to 1,261,076 bytes (9.2% smaller). That file comes from the training set; the held-out 5 MB Markdown collection had few repeats and dedup did not trigger. `-nodedup` turns it off.
 
 ## Build and use
