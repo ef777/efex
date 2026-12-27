@@ -4,7 +4,7 @@
 
 EFEX, kayıpsız bir sıkıştırıcıdır. Çekirdeği tamsayı bağlam karıştırmadır (context mixing). C++20 ile yazıldı ve CPU'da çalışır. Türkçe ve İngilizce metin, Markdown, log ve CSV gibi kayıt verileri için ayarlandı. Hedefi en küçük çıktıdır; hız ikinci plandadır.
 
-> **Sürüm 3.4 · araştırma prototipi.** Ölçtüğümüz bütün sıkıştırıcılardan daha küçük çıktı veriyor: küçük Markdown ve Türkçe belgelerde %9–16, büyük dosyalarda %3–4. Buna karşılık yavaş: açma yaklaşık 0,5 MB/sn, zstd ise yüzlerce MB/sn. Şifreleme standart age v1 biçimindedir. Dosya biçimi değişebilir.
+> **Sürüm 3.4 · araştırma prototipi.** Ölçülen bütün sıkıştırıcılardan daha küçük çıktı veriyor: küçük Markdown ve Türkçe belgelerde %9–16, büyük dosyalarda %3–4. Buna karşılık yavaş: açma yaklaşık 0,5 MB/sn, zstd ise yüzlerce MB/sn. Şifreleme standart age v1 biçimindedir. Dosya biçimi değişebilir.
 
 Ayrıntılı rapor: [`REPORT.md`](REPORT.md). Modeller ve lisansları: [`MODELS.md`](MODELS.md). Bütün deneyler ve olumsuz sonuçlar: [`EFEX31_EK.md`](EFEX31_EK.md).
 
@@ -96,7 +96,7 @@ bash tests/age_interop.sh                                   # resmî age ile iki
 
 ## Araştırma: SENDROM (EFEX 4)
 
-[`research/sendrom/`](research/sendrom/) klasöründe EFEX 4 araştırma paketi ve onun üzerine yaptığım çalışma duruyor. Soru şu: alıcının elinde eski kayıtlar varsa ve gönderici bunları bilmiyorsa, aktarım ne kadar küçülebilir?
+[`research/sendrom/`](research/sendrom/) klasöründe EFEX 4 araştırma paketi ve onun üzerine geliştirilen alıcı duruyor. Soru şu: alıcının elinde eski kayıtlar varsa ve gönderici bunları bilmiyorsa, aktarım ne kadar küçülebilir?
 
 - **Belgenin yöntemi:** alıcı bir örnek kayıt isteyip ortak değişimi ondan öğreniyor.
 - **Yeni alıcı (`s3x/joint.py`):** ortak değişimi örnek istemeden, ilk paketin kendisinden çözüyor. Çözemediği kayıtlar için 96 baytlık ham kayıt yerine 2-3 ek etiket baytı istiyor.
@@ -127,7 +127,7 @@ Karşılaştırma için: aynı dosyayı EFEX 3.4 tek başına 3.092 bayta, gönd
 
 EFEX is a lossless compressor built on integer-only context mixing. It is written in C++20 and runs on the CPU. It is tuned for Turkish and English text, Markdown, and record-like data such as logs and CSV. It aims for the smallest output and puts speed second.
 
-> **Version 3.4 · research prototype.** It gives smaller output than every compressor we measured: 9–16% on small Markdown and Turkish documents, 3–4% on large files. It is slow: about 0.5 MB/s to decompress, against hundreds of MB/s for zstd. Encryption uses the standard age v1 format. The file format may change.
+> **Version 3.4 · research prototype.** It gives smaller output than every compressor measured: 9–16% on small Markdown and Turkish documents, 3–4% on large files. It is slow: about 0.5 MB/s to decompress, against hundreds of MB/s for zstd. Encryption uses the standard age v1 format. The file format may change.
 
 Detailed report: [`REPORT.md`](REPORT.md). Models and their licences: [`MODELS.md`](MODELS.md). Every experiment and negative result: [`EFEX31_EK.md`](EFEX31_EK.md) (Turkish).
 

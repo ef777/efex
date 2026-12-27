@@ -6,7 +6,7 @@
 
 ## 1. Özet
 
-- **Sıkıştırma oranı:** EFEX 3.4, ölçtüğümüz bütün sıkıştırıcılardan daha küçük çıktı veriyor.
+- **Sıkıştırma oranı:** EFEX 3.4, ölçülen bütün sıkıştırıcılardan daha küçük çıktı veriyor.
   - Küçük Markdown ve Türkçe belgelerde en iyi rakipten %9–16 küçük.
   - Büyük dosyalarda zpaq'tan %3,4 küçük.
   - 3.1'e göre küçük belgelerde %8–19, büyük dosyalarda %1 daha iyi; 3.0'a göre belgelerde %16–22.
@@ -145,9 +145,9 @@ Bu tür veride evet. Ama kazancın kaynağı, alıcının kayıt şemasını, de
 | EFEX 3.4, yan bilgi yok | **2,230** | **2,828** |
 | EFEX 3.4, hazırlık metni ortak depoda | 1,971 | 2,668 |
 
-S2, yan bilgi kullandığı hâlde EFEX'in yaklaşık iki katı bit harcıyor. Metin kolunu durdurup araştırmayı saha kayıtlarında yoğunlaştırmayı öneriyorum.
+S2, yan bilgi kullandığı hâlde EFEX'in yaklaşık iki katı bit harcıyor. Öneri: metin kolunu durdurup araştırmayı saha kayıtlarında yoğunlaştırmak.
 
-## 5. Çığır açtık mı?
+## 5. Çığır mı?
 
 Hayır.
 - **Sıkıştırma çekirdeği:** bilinen tekniklerin (bağlam karıştırma, SSE, gömülü sözlük, getirme) iyi ayarlanmış bir birleşimi.
@@ -187,7 +187,7 @@ Tam liste: `EFEX31_EK.md` §9.
 
 ## 1. Summary
 
-- **Compression ratio:** EFEX 3.4 gives smaller output than every compressor we measured.
+- **Compression ratio:** EFEX 3.4 gives smaller output than every compressor measured.
   - On small Markdown and Turkish documents it is 9–16% smaller than the best rival.
   - On large files it is 3.4% smaller than zpaq.
   - Against 3.1 it is 8–19% better on small documents and 1% better on large files; against 3.0, 16–22% better on documents.
@@ -326,9 +326,9 @@ On this kind of data, yes. But the gain comes from the receiver knowing the reco
 | EFEX 3.4, no side information | **2.230** | **2.828** |
 | EFEX 3.4, preparation text in a shared store | 1.971 | 2.668 |
 
-S2 spends about twice the bits of EFEX even though it uses side information. I recommend stopping the text arm and focusing the research on field records.
+S2 spends about twice the bits of EFEX even though it uses side information. Recommendation: stop the text arm and focus the research on field records.
 
-## 5. Did we break new ground?
+## 5. A breakthrough?
 
 No.
 - **Compression core:** a well-tuned combination of known techniques (context mixing, SSE, a built-in dictionary, retrieval).
