@@ -412,9 +412,12 @@ inline u32 find_record(const u8* d, size_t n) {
 inline bool looks_text(const u8* d, size_t n) { const size_t m = std::min<size_t>(n, 65536); if (!m) return true; size_t t = 0, nl = 0; const u8* q = d + (n - m) / 2;
     for (size_t i = 0; i < m; i++) { const u8 c = q[i]; t += (c >= 32 && c < 127) || c == 9 || c == 10 || c == 13 || c >= 0x80; nl += c == 10; } return t * 10 >= m * 9 && (m < 256 || nl > 0); }
 // Payload: u16le = record length (bits 0-10) | flags << 11, then the range coded bytes. Flag bit 11: Markdown line context;
-// bit 12: hash table up to 2^22 slots instead of 2^20, set exactly when that changes the table size.
-template <class M = Model> inline Bytes cmx_encode_r(const u8* d, size_t n, u32 rec, u32 flags = 1) { if (M::pick_bits(n, M::WIDE) > M::pick_bits(n)) flags |= 2;
-    auto m = std::make_unique<M>(n, M::pick_bits(n, flags & 2 ? M::WIDE : 0), rec, flags); const u32 f = rec | flags << 11; Bytes y{u8(f), u8(f >> 8)}, b = encode_with(*m, d, n); y.insert(y.end(), b.begin(), b.end()); return y; }
+// bit 12: hash table up to 2^22 slots instead of 2^20; bit 13: three slots per input byte (instead of 1.5), up to 2^22.
+// The encoder sets the one bit that gives the dense table size, and none when the size equals the 3.2 rule.
+template <class M> inline int cmx_bits(size_t n, u32 flags) { return flags & 4 ? M::pick_bits(n * 2, M::WIDE) : M::pick_bits(n, flags & 2 ? M::WIDE : 0); }
+template <class M> inline u32 cmx_table_flag(size_t n) { const int d = M::pick_bits(n * 2, M::WIDE); return d == M::pick_bits(n) ? 0 : d == M::pick_bits(n, M::WIDE) ? 2 : 4; }
+template <class M = Model> inline Bytes cmx_encode_r(const u8* d, size_t n, u32 rec, u32 flags = 1) { flags |= cmx_table_flag<M>(n);
+    auto m = std::make_unique<M>(n, cmx_bits<M>(n, flags), rec, flags); const u32 f = rec | flags << 11; Bytes y{u8(f), u8(f >> 8)}, b = encode_with(*m, d, n); y.insert(y.end(), b.begin(), b.end()); return y; }
 template <class M = Model> inline Bytes cmx_encode(const Bytes& x, int sc = -1) { if (sc < 0) sc = looks_text(x.data(), x.size());
     const u32 r = find_record(x.data(), x.size()); if (!r) return cmx_encode_r<M>(x.data(), x.size(), 0, sc);
     size_t a = 0, b = 0; const size_t k = std::min<size_t>(x.size(), 32768); // three samples; a full comparison when they are close
@@ -422,7 +425,8 @@ template <class M = Model> inline Bytes cmx_encode(const Bytes& x, int sc = -1) 
     if (a * 100 < b * 88) return cmx_encode_r<M>(x.data(), x.size(), r, sc);
     Bytes p = cmx_encode_r<M>(x.data(), x.size(), 0, sc); if (a * 100 > b * 103) return p;
     Bytes q = cmx_encode_r<M>(x.data(), x.size(), r, sc); return q.size() < p.size() ? q : p; }
-template <class M = Model> inline Bytes cmx_decode(const u8* d, size_t len, size_t n) { if (len < 2) throw std::runtime_error("cmx: short payload"); const u32 f = u32(d[0] | d[1] << 8), r = f & 2047; if (r == 1 || r > 1024) throw std::runtime_error("cmx: record length"); if (f >> 13) throw std::runtime_error("cmx: unknown flags");
-    const bool wide = f >> 12 & 1; if (wide && M::pick_bits(n, M::WIDE) == M::pick_bits(n)) throw std::runtime_error("cmx: table flag");  // flag 0: the 3.2 table limit
-    auto m = std::make_unique<M>(n, M::pick_bits(n, wide ? M::WIDE : 0), r, f >> 11); return decode_with(*m, d + 2, len - 2, n); }
+template <class M = Model> inline Bytes cmx_decode(const u8* d, size_t len, size_t n) { if (len < 2) throw std::runtime_error("cmx: short payload"); const u32 f = u32(d[0] | d[1] << 8), r = f & 2047; if (r == 1 || r > 1024) throw std::runtime_error("cmx: record length"); if (f >> 14) throw std::runtime_error("cmx: unknown flags");
+    const u32 t = f >> 11 & 6;  // 0: the 3.2 table rule; 2: written by the encoder of commit 2bc8384 or by a part where it is the dense size
+    if (t == 6 || (t == 2 && M::pick_bits(n, M::WIDE) == M::pick_bits(n)) || (t == 4 && cmx_table_flag<M>(n) != 4)) throw std::runtime_error("cmx: table flag");
+    auto m = std::make_unique<M>(n, cmx_bits<M>(n, f >> 11), r, f >> 11); return decode_with(*m, d + 2, len - 2, n); }
 } // namespace efex

@@ -22,7 +22,8 @@ int main(int c, char** v) {
     for (const Bytes& x : {Bytes{}, B("abc"), Bytes{255}, seq, B("Çınar, ısı ve İŞ"), rec}) { Bytes y = cmx_encode(x); CHECK(cmx_decode(y.data(), y.size(), x.size()) == x); printf("cmx %zu %zu %08x\n", x.size(), y.size(), crc32(y)); }
     // wide table flag (bit 12): only where it changes the table size; flag 0 keeps the 3.2 limit
     CHECK(Model::pick_bits(size_t(1) << 20) == 20 && Model::pick_bits(size_t(1) << 20, Model::WIDE) == 21 && Model::pick_bits(size_t(16) << 20, Model::WIDE) == 22 && Model::pick_bits(400000, Model::WIDE) == Model::pick_bits(400000));
-    { Bytes y = cmx_encode(rec); CHECK(!(y[1] & 0x10)); y[1] |= 0x10; CHECK(rejects([&] { cmx_decode(y.data(), y.size(), rec.size()); })); y[1] |= 0x20; CHECK(rejects([&] { cmx_decode(y.data(), y.size(), rec.size()); })); }
+    CHECK(cmx_table_flag<Model>(size_t(1) << 20) == 4 && cmx_bits<Model>(size_t(1) << 20, 4) == 22 && cmx_bits<Model>(size_t(1) << 20, 2) == 21 && cmx_table_flag<Model>(300) == 0 && cmx_table_flag<Model>(600) == 4);
+    { Bytes y = cmx_encode(rec); CHECK((y[1] & 0x30) == 0x20); Bytes z = y; z[1] ^= 0x30; CHECK(rejects([&] { cmx_decode(z.data(), z.size(), rec.size()); })); z[1] |= 0x30; CHECK(rejects([&] { cmx_decode(z.data(), z.size(), rec.size()); })); }
     for (const Bytes& x : {Bytes{}, B("abc"), B("# Başlık\n\n- [link](https://example.com) metin"), rec}) { Bytes y = b1_encode(x); CHECK(b1_decode(y.data(), y.size(), x.size()) == x); printf("cmxb %zu %zu %08x\n", x.size(), y.size(), crc32(y)); }
     // boundaries for both revisions
     for (size_t n : {0u, 1u, 2u, 255u, 256u, 65535u, 65536u, 65537u, 131072u, 131073u}) for (int rev : {1, 2}) { Bytes x; while (x.size() < n) { x.push_back(u8("0009\xff\x01\r\nabc"[x.size() % 11])); } Options o; o.rev = rev; o.exact = rev == 1; Bytes y = pack(x, o); CHECK(unpack(y.data(), y.size()) == x); CHECK(y.size() <= n + 32); }

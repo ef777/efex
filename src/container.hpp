@@ -14,8 +14,13 @@
 #include <zstd.h>
 namespace efex {
 struct Error : std::runtime_error { using std::runtime_error::runtime_error; };
-inline u32 crc32(const u8* p, size_t n) { static const auto t = [] { std::vector<u32> v(256); for (u32 i = 0; i < 256; i++) { u32 c = i; for (int k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320u ^ (c >> 1) : c >> 1; v[i] = c; } return v; }();
-    u32 c = 0xffffffffu; for (size_t i = 0; i < n; i++) c = t[(c ^ p[i]) & 255] ^ (c >> 8); return ~c; }
+// CRC-32 (IEEE), slicing by 8: the same values as the bytewise loop, several times faster on the 12-40 MiB state cache.
+inline u32 crc32(const u8* p, size_t n) { static const auto t = [] { std::vector<u32> v(256 * 8); for (u32 i = 0; i < 256; i++) { u32 c = i; for (int k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320u ^ (c >> 1) : c >> 1; v[i] = c; }
+        for (u32 i = 0; i < 256; i++) for (int k = 1; k < 8; k++) v[size_t(k) * 256 + i] = v[size_t(k - 1) * 256 + i] >> 8 ^ v[v[size_t(k - 1) * 256 + i] & 255]; return v; }();
+    const u32* T = t.data(); u32 c = 0xffffffffu; size_t i = 0;
+    for (; i + 8 <= n; i += 8) { const u32 a = c ^ (u32(p[i]) | u32(p[i + 1]) << 8 | u32(p[i + 2]) << 16 | u32(p[i + 3]) << 24), b = u32(p[i + 4]) | u32(p[i + 5]) << 8 | u32(p[i + 6]) << 16 | u32(p[i + 7]) << 24;
+        c = T[7 * 256 + (a & 255)] ^ T[6 * 256 + (a >> 8 & 255)] ^ T[5 * 256 + (a >> 16 & 255)] ^ T[4 * 256 + (a >> 24)] ^ T[3 * 256 + (b & 255)] ^ T[2 * 256 + (b >> 8 & 255)] ^ T[256 + (b >> 16 & 255)] ^ T[b >> 24]; }
+    for (; i < n; i++) c = T[(c ^ p[i]) & 255] ^ (c >> 8); return ~c; }
 inline u32 crc32(const Bytes& b) { return crc32(b.data(), b.size()); }
 struct Limits { u64 max_output = u64(1) << 30; u64 max_index = 1 << 20; u64 max_window = 8 << 20; unsigned threads = 4; const Bytes* prior = nullptr; };
 enum Codec : u8 { RAW, ZSTD, D1Z, D2Z, CM7, CMX, D1X, D2X, CMXP, CMXF, CMXB, NCODEC };
@@ -57,14 +62,18 @@ inline void b1_cache_save(Model& m, int bits, u32 flags, const char* tag = "b1")
     const u32 sc = crc32(s.data(), s.size()); Bytes h{'E', 'F', 'X', 'S', u8(sc), u8(sc >> 8), u8(sc >> 16), u8(sc >> 24)}; const std::string t = p + "." + std::to_string(std::random_device{}()) + ".tmp";
     FILE* f = fopen(t.c_str(), "wb"); if (!f) return; bool ok = fwrite(h.data(), 1, h.size(), f) == h.size() && fwrite(s.data(), 1, s.size(), f) == s.size(); ok = fclose(f) == 0 && ok;
     std::error_code ec; if (ok) std::filesystem::rename(t, p, ec); if (!ok || ec) std::filesystem::remove(t, ec); }
-inline std::unique_ptr<Model> b1_model(size_t n, u32 rec, u32 flags) { const Bytes& t = builtin_b1(); const int bits = Model::pick_bits(t.size() + n);
+// Payload flags: bit 11 must be set (Markdown line context); bit 12 = table of 2^B1_WIDE slots, set exactly when that is
+// larger than the 3.2 rule. The model itself sees only bit 11.
+constexpr int B1_WIDE = 19;
+inline u32 b1_table_flag(size_t n) { return Model::pick_bits(builtin_b1().size() + n) < B1_WIDE ? 2u : 0u; }
+inline std::unique_ptr<Model> b1_model(size_t n, u32 rec, u32 flags) { const Bytes& t = builtin_b1(); const int bits = flags & 2 ? B1_WIDE : Model::pick_bits(t.size() + n); flags &= 1;
     static std::mutex mu; static std::map<std::pair<int, u32>, std::unique_ptr<Model>> base; std::lock_guard g(mu); auto& b = base[{bits, flags}];
     if (!b) { b = std::make_unique<Model>(t.size() + BMAX + 8, bits, 0, flags); if (!b1_cache_load(*b, bits, flags)) { model_train(*b, t.data(), t.size()); b1_cache_save(*b, bits, flags); } }
     auto m = std::make_unique<Model>(*b); m->rec = rec; m->predict(); return m; }
-inline Bytes b1_encode_r(const Bytes& x, u32 rec) { auto m = b1_model(x.size(), rec, 1); const u32 f = rec | 1u << 11; Bytes y{u8(f), u8(f >> 8)}, b = encode_with(*m, x.data(), x.size()); y.insert(y.end(), b.begin(), b.end()); return y; }
+inline Bytes b1_encode_r(const Bytes& x, u32 rec) { const u32 fl = 1 | b1_table_flag(x.size()); auto m = b1_model(x.size(), rec, fl); const u32 f = rec | fl << 11; Bytes y{u8(f), u8(f >> 8)}, b = encode_with(*m, x.data(), x.size()); y.insert(y.end(), b.begin(), b.end()); return y; }
 inline Bytes b1_encode(const Bytes& x) { const u32 r = find_record(x.data(), x.size()); Bytes p = b1_encode_r(x, 0); if (!r) return p; Bytes q = b1_encode_r(x, r); return q.size() < p.size() ? q : p; }
 inline Bytes b1_decode(const u8* d, size_t len, size_t n) { if (len < 2 || n > BMAX) throw Error("cmxb: size"); const u32 f = u32(d[0] | d[1] << 8), r = f & 2047;
-    if (r == 1 || r > 1024) throw Error("cmxb: record length"); if ((f >> 11) != 1) throw Error("cmxb: flags"); auto m = b1_model(n, r, 1); return decode_with(*m, d + 2, len - 2, n); }
+    if (r == 1 || r > 1024) throw Error("cmxb: record length"); const u32 fl = f >> 11; if (fl != 1 && !(fl == 3 && b1_table_flag(n))) throw Error("cmxb: flags"); auto m = b1_model(n, r, fl); return decode_with(*m, d + 2, len - 2, n); }
 inline Bytes encode_part(Codec c, const Bytes& x) { switch (c) {
     case RAW: return x; case ZSTD: return zc(x); case D1Z: return zc(num_forward(x, 1)); case D2Z: return zc(num_forward(x, 2));
     case CM7: return cm7<true>(x.data(), x.size(), x.size()); case CMX: return cmx_encode(x); case CMXF: return cmx_encode<ModelFast>(x); case CMXB: return b1_encode(x);

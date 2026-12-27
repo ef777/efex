@@ -12,12 +12,12 @@ Bütün dosyalar ayar sırasında hiç kullanılmamış, ayrılmış test kümes
 
 | Küme | zstd‑19 | Brotli‑11 | xz‑9e | PPMd o6 | zpaq ‑m5 | kanzi ‑l9 | **EFEX** | En iyi rakibe göre |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| 139 ayrı Markdown dosyası, 3,07 MB | 1.005.970 | 906.887 | 997.336 | 847.574 | 964.710 | 881.108 | **773.620** | −%8,7 |
-| 170 Türkçe belge, 1,58 MB | 586.931 | 556.563 | 599.128 | 487.108 | — | — | **436.880** | −%10,3 |
-| 5 birleşik Markdown deposu, 5,05 MB | 1.122.188 | 1.069.691 | 1.091.692 | 1.025.989 | 870.683 | 900.237 | **841.056** | −%3,4 |
-| 14 dosya: log, CSV, Silesia, Türkçe Vikipedi; 12,3 MB | 2.980.901 | 2.759.113 | 2.722.856 | 2.516.183 | 2.167.612 | 2.181.879 | **2.107.886** | −%2,8 |
+| 139 ayrı Markdown dosyası, 3,07 MB | 1.005.970 | 906.887 | 997.336 | 847.574 | 964.710 | 881.108 | **768.012** | −%9,4 |
+| 170 Türkçe belge, 1,58 MB | 586.931 | 556.563 | 599.128 | 487.108 | — | — | **431.134** | −%11,5 |
+| 5 birleşik Markdown deposu, 5,05 MB | 1.122.188 | 1.069.691 | 1.091.692 | 1.025.989 | 870.683 | 900.237 | **838.441** | −%3,7 |
+| 14 dosya: log, CSV, Silesia, Türkçe Vikipedi; 12,3 MB | 2.980.901 | 2.759.113 | 2.722.856 | 2.516.183 | 2.167.612 | 2.181.879 | **2.104.236** | −%2,9 |
 
-İlk iki satırdaki büyük farkın kaynağı **gömülü önbilgi** (kodek 10). EFEX'in içinde 64 KiB'lik iki dilli bir başlangıç metni var; 256 KiB'a kadar olan parçalar, bu metinle eğitilmiş modelin bir kopyasından başlar. Bu, Brotli'nin gömülü sözlüğüne benzer bir yöntem. Adil kıyas için zstd‑19'a aynı metni sözlük olarak verdik: EFEX Markdown'da yine %20,1 (967.970'e karşı), Türkçe belgelerde %20,2 (547.371'e karşı) daha küçük. Dosya bazında EFEX, 139 Markdown dosyasının 136'sında ve 170 Türkçe belgenin 168'inde en iyi; 3.1'de bu sayı Markdown'da 62/139'du. zpaq ve kanzi Türkçe belgelerde ölçülmedi.
+İlk iki satırdaki büyük farkın kaynağı **gömülü önbilgi** (kodek 10). EFEX'in içinde 64 KiB'lik iki dilli bir başlangıç metni var; 256 KiB'a kadar olan parçalar, bu metinle eğitilmiş modelin bir kopyasından başlar. Bu, Brotli'nin gömülü sözlüğüne benzer bir yöntem. Adil kıyas için zstd‑19'a aynı metni sözlük olarak verdik: EFEX Markdown'da yine %20,7 (967.970'e karşı), Türkçe belgelerde %21,2 (547.371'e karşı) daha küçük. Dosya bazında EFEX, 139 Markdown dosyasının 137'sinde ve 170 Türkçe belgenin 168'inde en iyi; 3.1'de bu sayı Markdown'da 62/139'du. zpaq ve kanzi Türkçe belgelerde ölçülmedi.
 
 Kurulu bir Türkçe modelle (`-m`), kısa belge ve mesajlarda kazanç büyüyor. Modelin boyutu aşağıdaki sayılara dahil değil, çünkü bir kez kurulur.
 
@@ -29,8 +29,8 @@ Kurulu bir Türkçe modelle (`-m`), kısa belge ve mesajlarda kazanç büyüyor.
 **Dürüst notlar**
 
 - Gömülü metin gerçek bir belge değil. Eğitim kümesindeki kelime ve kelime çifti sıklıklarından üretilmiş rastgele cümleler ve elle yazılmış Markdown iskeletlerinden oluşuyor; kaynak metinlerden cümle kopyalanmadı. Lisansı temiz olsun diye seçildi; gerçek metin ayar kümesinde 1 puan daha iyiydi.
-- Gömülü model ilk kullanımda 64 KiB üzerinde eğitilir. Bu, küçük bir dosyanın açılmasına yaklaşık 0,5 saniye ekler. Eğitilmiş hâl önbelleğe yazılır (yaklaşık 12 MiB, `~/.cache/efex`); sonraki açılışlar 0,2 saniyeye iner. `EFEX_CACHE=off` önbelleği kapatır. Önbellek dosyası bozuksa yok sayılır ve model yeniden eğitilir.
-- Büyük dosyalarda öncülük hâlâ dar (%3 civarı). 700 KB'tan büyük parçalarda karma tablosu 2^22 slota kadar büyüyebilir (3.2'de 2^20; yükte bir bayrak biti bunu belirtir, eski dosyalar aynen açılır). Bu, büyük dosyalarda %0,4–0,6 kazandırır, ama bellek de artar: 5 MB'lık bir dosyanın varsayılan 4 iş parçacığıyla açılması yaklaşık 550 MB kullanır.
+- Gömülü model ilk kullanımda 64 KiB üzerinde eğitilir. Bu, küçük bir dosyanın açılmasına yaklaşık 0,5 saniye ekler. Eğitilmiş hâl önbelleğe yazılır (yaklaşık 37 MiB, `~/.cache/efex`); sonraki açılışlar yaklaşık 0,25 saniyeye iner. `EFEX_CACHE=off` önbelleği kapatır. Önbellek dosyası bozuksa yok sayılır ve model yeniden eğitilir.
+- Büyük dosyalarda öncülük hâlâ dar (%3 civarı). Karma tablosu artık bayt başına 3 slot ayırır (3.2'de 1,5) ve 2^22 slota kadar büyür (3.2'de 2^20); gömülü önbilgili parçalarda tablo 2^19 slottur (3.2'de 2^17). Yükte bir bayrak biti bunu belirtir, eski dosyalar aynen açılır. Kazanç küçük dosyalarda %0,7–1,3, büyük dosyalarda %0,8–1; bedeli bellek: 5 MB'lık bir dosyanın varsayılan 4 iş parçacığıyla açılması yaklaşık 550 MB kullanır.
 - Rakiplerin hızı ölçülmedi. Burada yalnız boyut karşılaştırılıyor.
 - Mesaj testi Tatoeba çeviri cümleleriyle yapıldı, gerçek sohbetlerle değil.
 - Ayrıntılar, olumsuz bulgular ve sınırlar: [`EFEX31_EK.md`](EFEX31_EK.md).
@@ -130,12 +130,12 @@ Every file comes from a held-out test set that was never used for tuning. Reposi
 
 | Set | zstd‑19 | Brotli‑11 | xz‑9e | PPMd o6 | zpaq ‑m5 | kanzi ‑l9 | **EFEX** | vs. best rival |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| 139 separate Markdown files, 3.07 MB | 1,005,970 | 906,887 | 997,336 | 847,574 | 964,710 | 881,108 | **773,620** | −8.7% |
-| 170 Turkish documents, 1.58 MB | 586,931 | 556,563 | 599,128 | 487,108 | — | — | **436,880** | −10.3% |
-| 5 concatenated Markdown repositories, 5.05 MB | 1,122,188 | 1,069,691 | 1,091,692 | 1,025,989 | 870,683 | 900,237 | **841,056** | −3.4% |
-| 14 files: logs, CSV, Silesia, Turkish Wikipedia; 12.3 MB | 2,980,901 | 2,759,113 | 2,722,856 | 2,516,183 | 2,167,612 | 2,181,879 | **2,107,886** | −2.8% |
+| 139 separate Markdown files, 3.07 MB | 1,005,970 | 906,887 | 997,336 | 847,574 | 964,710 | 881,108 | **768,012** | −9.4% |
+| 170 Turkish documents, 1.58 MB | 586,931 | 556,563 | 599,128 | 487,108 | — | — | **431,134** | −11.5% |
+| 5 concatenated Markdown repositories, 5.05 MB | 1,122,188 | 1,069,691 | 1,091,692 | 1,025,989 | 870,683 | 900,237 | **838,441** | −3.7% |
+| 14 files: logs, CSV, Silesia, Turkish Wikipedia; 12.3 MB | 2,980,901 | 2,759,113 | 2,722,856 | 2,516,183 | 2,167,612 | 2,181,879 | **2,104,236** | −2.9% |
 
-The large lead in the first two rows comes from the **built-in prior** (codec 10). EFEX carries 64 KiB of bilingual starting text, and every part up to 256 KiB starts from a copy of a model trained on it. This is similar in spirit to Brotli's built-in dictionary. For a fair comparison we gave zstd‑19 the same text as a dictionary: EFEX is still 20.1% smaller on Markdown (against 967,970) and 20.2% smaller on Turkish documents (against 547,371). File by file, EFEX is best on 136 of 139 Markdown files and 168 of 170 Turkish documents; in 3.1 it was best on 62 of the 139. zpaq and kanzi were not run on the Turkish documents.
+The large lead in the first two rows comes from the **built-in prior** (codec 10). EFEX carries 64 KiB of bilingual starting text, and every part up to 256 KiB starts from a copy of a model trained on it. This is similar in spirit to Brotli's built-in dictionary. For a fair comparison we gave zstd‑19 the same text as a dictionary: EFEX is still 20.7% smaller on Markdown (against 967,970) and 21.2% smaller on Turkish documents (against 547,371). File by file, EFEX is best on 137 of 139 Markdown files and 168 of 170 Turkish documents; in 3.1 it was best on 62 of the 139. zpaq and kanzi were not run on the Turkish documents.
 
 With an installed Turkish model (`-m`), the gain grows on short documents and messages. The model's own size is not counted below, because it is installed once.
 
@@ -147,8 +147,8 @@ With an installed Turkish model (`-m`), the gain grows on short documents and me
 **Honest notes**
 
 - The built-in text is not a real document. It is random sentences generated from word and word-pair frequencies of the training set, plus hand-written Markdown skeletons; no sentence of any source was copied. It was chosen so that its licence is clean; real text did one point better on the tuning set.
-- The built-in model is trained on 64 KiB on first use, which adds about 0.5 s to opening a small file. The trained state is then cached (about 12 MiB, `~/.cache/efex`), and later opens take about 0.2 s. `EFEX_CACHE=off` disables the cache. A damaged cache file is ignored and the model is trained again.
-- On large files the lead is still narrow (about 3%). For parts over 700 KB the hash table may now grow to 2^22 slots (2^20 in 3.2; a payload flag bit marks it, and old files decode unchanged). This gains 0.4–0.6% on large files but costs memory: decoding a 5 MB file with the default 4 threads uses about 550 MB.
+- The built-in model is trained on 64 KiB on first use, which adds about 0.5 s to opening a small file. The trained state is then cached (about 37 MiB, `~/.cache/efex`), and later opens take about 0.25 s. `EFEX_CACHE=off` disables the cache. A damaged cache file is ignored and the model is trained again.
+- On large files the lead is still narrow (about 3%). The hash table now has 3 slots per input byte (1.5 in 3.2) and grows to 2^22 slots (2^20 in 3.2); parts with the built-in prior use 2^19 slots (2^17 in 3.2). A payload flag bit marks this, and old files decode unchanged. It gains 0.7–1.3% on small files and 0.8–1% on large ones; the cost is memory: decoding a 5 MB file with the default 4 threads uses about 550 MB.
 - Rival speeds were not measured. These tables compare size only.
 - The message test uses Tatoeba translation sentences, not real chat.
 - Details, negative findings and limits are in [`EFEX31_EK.md`](EFEX31_EK.md) (Turkish).
