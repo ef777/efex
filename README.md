@@ -51,15 +51,15 @@ Kurulu bir Türkçe modelle (`-m`), kısa belge ve mesajlarda kazanç büyüyor.
   | Yöntem | Bayt |
   |---|---:|
   | Brotli‑11 | 129.028 |
-  | zstd‑19, başlıksız çerçeve, gömülü metin sözlük olarak | 117.148 |
-  | **EFEX, sabit, gömülü metin** | **54.086** |
+  | zstd‑19, başlıksız çerçeve, gömülü metin (B2) sözlük olarak | 106.162 |
+  | **EFEX, sabit, gömülü metin** | **50.427** |
   | zstd‑19, sözlük her 50 mesajda öğrenilen mesajlarla yenilenir | 93.931 |
-  | **EFEX, `-k 50`, gömülü metin** | **37.363** |
+  | **EFEX, `-k 50`, gömülü metin** | **36.519** |
   | zstd‑19, 64 KB mesaj metni sözlük olarak | 96.666 |
   | **EFEX, sabit, aynı 64 KB metin model olarak (`-m`)** | **36.778** |
   | **EFEX, `-k 50`, aynı model** | **34.672** |
 
-  Alan dışı 679 mesajda: sabit 25.602, `-k 50` 21.465; aynı şekilde uyarlanan zstd 41.596.
+  Alan dışı 679 mesajda: sabit 24.391, `-k 50` 20.633; aynı şekilde uyarlanan zstd 41.596. Model dosyası verilmezse `mc` 3.3'ten beri 256 KiB'lik gömülü B2'yi kullanır (B1'e göre sabit kipte −%6,8); B1 ile yapılmış eski dosyaları `mx` başlıktaki model kimliğinden tanır.
 
   Mesaj başına kodlama ya da çözme 1 ms'nin altındadır. Bunun sebebi şu: her mesajdan sonra model, yalnız o mesajın dokunduğu girdiler geri kopyalanarak başlangıç hâline döner. Selftest geri dönen durumu temel modelle bayt bayt karşılaştırır. Bellek yaklaşık 50 MB'tır. Gömülü modelin eğitilmiş hâli önbelleğe yazılır.
 
@@ -170,15 +170,15 @@ With an installed Turkish model (`-m`), the gain grows on short documents and me
   | Method | Bytes |
   |---|---:|
   | Brotli‑11 | 129,028 |
-  | zstd‑19, magicless frames, built-in text as dictionary | 117,148 |
-  | **EFEX, fixed, built-in text** | **54,086** |
+  | zstd‑19, magicless frames, built-in text (B2) as dictionary | 106,162 |
+  | **EFEX, fixed, built-in text** | **50,427** |
   | zstd‑19, dictionary refreshed with the learnt messages every 50 | 93,931 |
-  | **EFEX, `-k 50`, built-in text** | **37,363** |
+  | **EFEX, `-k 50`, built-in text** | **36,519** |
   | zstd‑19, 64 KB message text as dictionary | 96,666 |
   | **EFEX, fixed, the same 64 KB text as model (`-m`)** | **36,778** |
   | **EFEX, `-k 50`, the same model** | **34,672** |
 
-  On 679 out-of-domain messages: fixed 25,602, `-k 50` 21,465; zstd adapted the same way 41,596.
+  On 679 out-of-domain messages: fixed 24,391, `-k 50` 20,633; zstd adapted the same way 41,596. Without a model file, `mc` uses the 256 KiB built-in B2 since 3.3 (−6.8% in fixed mode against B1); `mx` recognises older files made with B1 by the model id in the header.
 
   Encoding or decoding takes under 1 ms per message, because after each message the model returns to its start by copying back only the entries that message touched. The self-test compares the restored state with the base byte for byte. Memory is about 50 MB. The trained built-in model is cached.
 

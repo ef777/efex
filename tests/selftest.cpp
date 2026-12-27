@@ -78,6 +78,11 @@ int main(int c, char** v) {
       Bytes e = b1_encode(txt, 2); CHECK(b1_decode(e.data(), e.size(), txt.size(), 2) == txt); }
     size_t cut_tried = 0, cut_accepted = 0;
     // adaptive channel: lost messages are never learnt, both ends stay identical, other epochs and diverged ends are refused
+    // built-in channels: B2 (mc's default since 3.3) and B1 (older files) both round trip, have their own ids, and refuse each other's records
+    { Channel P(builtin_b2()), Q(builtin_b1()); CHECK(P.id == u16(B2_CRC) && Q.id == u16(B1_CRC) && P.id != Q.id);
+      for (int i = 0; i < 6; i++) { Bytes t = P.encode(m[size_t(i)]); CHECK(P.decode(t) == m[size_t(i)]); Bytes u = Q.encode(m[size_t(i)]); CHECK(Q.decode(u) == m[size_t(i)]);
+          if (t[0] == 4) CHECK(rejects([&] { Q.decode(t); })); }
+      P.learn({m[0], m[1]}); Bytes t = P.encode(m[7]); CHECK(P.decode(t) == m[7]); }
     { Channel A(big, 4096), B(big, 4096), C(big, 4096); std::vector<Bytes> sent; size_t got = 0;
       for (int r = 0; r < 60 && !(A.frozen && B.frozen); r++) { std::vector<Bytes> acked; for (int i = 0; i < 8; i++) { const Bytes& x = m[size_t(r * 8 + i) % m.size()]; Bytes y = A.encode(x);
             if (rnd(4) == 0) continue; CHECK(B.decode(y) == x); acked.push_back(x); got++; }   // a quarter of the records are lost

@@ -75,20 +75,22 @@ int main(int c, char** v) { try {
     if ((cmd == "mc" || cmd == "mx") && a.size() == 2) { // message mode: every line is one record
         // file: "EFXM" 1, records of fixed-model messages (mode 3, read only); or "EFXM" 2 model_id:u16le K, channel records,
         // where both ends learn every K messages in file order (K = 0: never). Each record is a varint length and the record.
-        const Bytes& text = prior.empty() ? builtin_b1() : prior; Bytes x = load(a[0]), out;
+        // Without -m, mc uses the built-in B2 (since 3.3); mx picks B2 or B1 by the model id of a version 2 file, and B1 for version 1.
+        Bytes x = load(a[0]), out;
         auto put = [&](size_t n) { while (n >= 128) { out.push_back(u8(n | 128)); n >>= 7; } out.push_back(u8(n)); };
         auto varint = [](const Bytes& b, size_t& i) { size_t n = 0; for (int k = 0;; k++) { if (k == 4 || i == b.size()) throw Error("message file: length"); u8 c = b[i++]; n |= size_t(c & 127) << (7 * k); if (c < 128) return n; } };
         std::unique_ptr<Prior> pr; std::unique_ptr<Session> ss; std::unique_ptr<Channel> ch; std::vector<Bytes> recent;
-        auto open_model = [&](int ver) { if (ver == 2) ch = std::make_unique<Channel>(text); else { pr = std::make_unique<Prior>(text); ss = std::make_unique<Session>(*pr); } };
+        auto open_model = [&](int ver, const Bytes& text) { if (ver == 2) ch = std::make_unique<Channel>(text); else { pr = std::make_unique<Prior>(text); ss = std::make_unique<Session>(*pr); } };
         auto enc = [&](const Bytes& m) { return ch ? ch->encode(m) : ss->encode(m); }; auto dec = [&](const Bytes& r) { return ch ? ch->decode(r) : ss->decode(r); };
         auto after = [&](const Bytes& m, size_t k) { if (!ch || !k) return; recent.push_back(m); if (recent.size() == k) { ch->learn(recent); recent.clear(); } };
-        if (cmd == "mc") { open_model(2); out = {'E', 'F', 'X', 'M', 2, u8(ch->id), u8(ch->id >> 8)}; put(kk); size_t msgs = 0, i = 0;
+        if (cmd == "mc") { open_model(2, prior.empty() ? builtin_b2() : prior); out = {'E', 'F', 'X', 'M', 2, u8(ch->id), u8(ch->id >> 8)}; put(kk); size_t msgs = 0, i = 0;
             while (i < x.size()) { size_t j = i; while (j < x.size() && x[j] != '\n') j++; Bytes m(x.begin() + long(i), x.begin() + long(j)), y = enc(m);
                 if (dec(y) != m) throw Error("self check failed"); put(y.size()); out.insert(out.end(), y.begin(), y.end()); after(m, kk); msgs++; i = j + 1; }
             if (!x.empty() && x.back() != '\n') out.push_back(0); // marks a last line without a line end
             save(a[1], seal(out), force); std::cout << msgs << " messages, " << x.size() << " -> " << out.size() << " bytes" << (kk ? ", learning every " + std::to_string(kk) + " messages" : std::string()) << "\n"; return 0; }
         x = unseal(x); if (x.size() < 5 || memcmp(x.data(), "EFXM", 4) || (x[4] != 1 && x[4] != 2)) throw Error("not an EFEX message file");
-        size_t i = 5, k = 0; open_model(x[4]); if (x[4] == 2) { if (x.size() < 8 || u16(x[5] | x[6] << 8) != ch->id) throw Error("message file: made with another model"); i = 7; k = varint(x, i); if (k > 1000000) throw Error("message file: interval"); } bool noeol = false;
+        const bool b2 = x[4] == 2 && x.size() >= 7 && u16(x[5] | x[6] << 8) == u16(B2_CRC);
+        size_t i = 5, k = 0; open_model(x[4], !prior.empty() ? prior : b2 ? builtin_b2() : builtin_b1()); if (x[4] == 2) { if (x.size() < 8 || u16(x[5] | x[6] << 8) != ch->id) throw Error("message file: made with another model"); i = 7; k = varint(x, i); if (k > 1000000) throw Error("message file: interval"); } bool noeol = false;
         while (i < x.size()) { if (i + 1 == x.size() && x[i] == 0) { noeol = true; break; }
             const size_t n = varint(x, i); if (!n || n > x.size() - i) throw Error("message file: truncated"); Bytes m = dec(Bytes(x.begin() + long(i), x.begin() + long(i + n))); i += n;
             out.insert(out.end(), m.begin(), m.end()); out.push_back('\n'); after(m, k); }

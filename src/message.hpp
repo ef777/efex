@@ -7,8 +7,9 @@ constexpr size_t MSG_MAX = 65536;
 struct Prior { std::unique_ptr<Model> base; u16 id = 0;
     explicit Prior(const Bytes& text) { if (text.size() < 16 || text.size() > (4u << 20)) throw Error("prior: size"); id = u16(crc32(text));
         const int bits = Model::pick_bits(text.size()); base = std::make_unique<Model>(text.size() + MSG_MAX, bits);
-        const bool builtin = &text == &builtin_b1(); // only the fixed built-in text is cached: its state can never be confused with another prior's
-        if (builtin && b1_cache_load(*base, bits, 0, "m1")) return; model_train(*base, text.data(), text.size()); if (builtin) b1_cache_save(*base, bits, 0, "m1"); } };
+        // only the fixed built-in texts are cached: their states can never be confused with another prior's
+        const bool builtin = &text == &builtin_b1() || &text == &builtin_b2(); const u32 crc = &text == &builtin_b2() ? B2_CRC : B1_CRC;
+        if (builtin && b1_cache_load(*base, bits, 0, "m1", crc)) return; model_train(*base, text.data(), text.size()); if (builtin) b1_cache_save(*base, bits, 0, "m1", crc); } };
 struct Session { const Prior& pr; Model work; explicit Session(const Prior& p) : pr(p), work(*p.base) { work.start_journal(); }
     Bytes encode(const Bytes& x) { Bytes raw{0}; raw.insert(raw.end(), x.begin(), x.end()); if (x.empty() || x.size() > MSG_MAX) return raw;
         work.restore(*pr.base); Bytes o{3, u8(pr.id), u8(pr.id >> 8)}; size_t n = x.size(); while (n >= 128) { o.push_back(u8(n | 128)); n >>= 7; } o.push_back(u8(n));
@@ -34,8 +35,9 @@ struct Channel { std::unique_ptr<Model> base, work; u16 id = 0; u32 chain = 0; s
     explicit Channel(const Bytes& text, size_t cap_ = CH_CAP) : cap(cap_) {
         if (text.size() < 16 || text.size() > (4u << 20)) throw Error("prior: size"); if (cap > (size_t(64) << 20)) throw Error("channel: capacity");
         id = u16(crc32(text)); chain = crc32(text) ^ 0x4D534734u; base = std::make_unique<Model>(text.size() + cap + MSG_MAX + 8, CH_BITS);
-        const bool builtin = &text == &builtin_b1() && cap == CH_CAP; // the cached state must have the same shape
-        if (!(builtin && b1_cache_load(*base, CH_BITS, 0, "c1"))) { model_train(*base, text.data(), text.size()); if (builtin) b1_cache_save(*base, CH_BITS, 0, "c1"); }
+        const bool builtin = (&text == &builtin_b1() || &text == &builtin_b2()) && cap == CH_CAP; // the cached state must have the same shape
+        const u32 crc = &text == &builtin_b2() ? B2_CRC : B1_CRC;
+        if (!(builtin && b1_cache_load(*base, CH_BITS, 0, "c1", crc))) { model_train(*base, text.data(), text.size()); if (builtin) b1_cache_save(*base, CH_BITS, 0, "c1", crc); }
         work = std::make_unique<Model>(*base); work->start_journal(); }
     u16 tag() const { return u16(chain ^ chain >> 16); }
     // learn: true = next epoch; false = capacity reached, the model stays as it is from now on
