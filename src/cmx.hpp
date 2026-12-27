@@ -160,7 +160,7 @@ template <bool FAST> struct ModelT {
     std::vector<u32> mt; u32 mmask; u32 mptr = 0, mlen = 0; AMap mm; u32 mctx = 0; int mbit = -1; std::vector<u32> mt2;
     // mixers
     alignas(32) i32 in[NW]{}; std::vector<i32> w[NS]; u32 sel[NS]{}; int o1[NS]{}; int st1[NS]{}; std::vector<i32> w2; u32 sel2 = 0;
-    AMap a1, a2, a3; int px = 0, pr = 32768; u32 nbits = 0; int hits = 0;
+    AMap a1, a2, a3; int px = 0, pr = 32768; u32 nbits = 0; int hits = 0; bool sse3 = false;  // sse3: flag 8, a third SSE keyed by match state
 
     static int pick_bits(size_t n, int cap = 0) { if (!cap) cap = T_(8, 20); int b = 10; while (b < cap && (size_t(1) << b) < n / 2 * 3) b++; return b; }
     static constexpr int WIDE = 22;  // table limit when payload flag bit 12 is set (EFEX 3.2: inputs over about 700 KB)
@@ -171,14 +171,14 @@ template <bool FAST> struct ModelT {
     u32 rec = 0; // record length chosen by the encoder, 0 = text/fields
     u32 mdv = 0;  // payload flag bit 11: Markdown line context instead of the sparse one (0 = EFEX 3.1 streams)
     ModelT(size_t n_total, int b, u32 rec_ = 0, u32 flags = 0) : bits(b), table(size_t(1) << b), mask((1u << b) - 1),
-        mm(64 * 2, 1023), a1(1024 * 33, 127), a2(65536 * 33 / 4, 127), a3(1, 127) {
-        rec = rec_; mdv = flags & 1; hist.resize(n_total + 8);
+        mm(64 * 2, 1023), a1(1024 * 33, 127), a2(65536 * 33 / 4, 127), a3(!FAST && (flags & 8) ? 12288 * 33 : 1, 127) {
+        rec = rec_; mdv = flags & 1; sse3 = !FAST && (flags & 8); hist.resize(n_total + 8);
         sm.assign(NC * 256, 1u << 31);
         for (int i = 0; i < NC; i++) {
             for (int s = 0; s < ST.count; s++) { u32 a = ST.n0[s], c = ST.n1[s];
                 u32 p = ((c * 2 + 1) * 65536u) / ((a + c) * 2 + 2); sm[size_t(i) * 256 + size_t(s)] = (std::min(p, 65535u) << 16); } }
         if constexpr (FAST) a2 = AMap(1, 127);
-        for (auto* a : {&a1, &a2}) for (size_t i = 0; i < a->t.size(); i++) a->t[i] = u32(squash((int(i % 33) - 16) * 176)) << 16 | 6;
+        for (auto* a : {&a1, &a2, &a3}) for (size_t i = 0; i < a->t.size(); i++) a->t[i] = u32(squash((int(i % 33) - 16) * 176)) << 16 | 6;
         int mb = std::min(18, std::max(10, b)); mt.assign(size_t(1) << mb, 0); mt2.assign(size_t(1) << mb, 0); mmask = (1u << mb) - 1;
         static const int sizes[3] = {1024, 1024, 2048};
         for (int k = 0; k < NS; k++) w[k].assign(size_t(sizes[k]) * NW, 65536 * T_(5, 6) / 64);
@@ -207,7 +207,8 @@ template <bool FAST> struct ModelT {
             else if constexpr (std::is_same_v<T, std::vector<u32>>) { if ((&m == &mt || &m == &mt2) && m.size() == s.size()) { for (u32 j : jm) m[j] = s[j]; } else m = s; }
             else if constexpr (std::is_same_v<T, std::vector<i32>>) { int q = -1; for (int z = 0; z < NS; z++) if (&m == &w[z]) q = z;
                 if (q >= 0 && m.size() == s.size()) { for (u32 j : jw) if (int(j >> 24) == q) memcpy(&m[size_t(j & 0xffffff) * NW], &s[size_t(j & 0xffffff) * NW], NW * sizeof(i32)); } else m = s; }
-            else if constexpr (std::is_same_v<T, AMap>) { if ((&m == &a1 || &m == &a2) && m.t.size() == s.t.size()) { for (u32 j : ja) if (j < m.t.size()) m.t[j] = s.t[j]; m.idx = s.idx; } else m = s; }
+            else if constexpr (std::is_same_v<T, AMap>) { if ((&m == &a1 || &m == &a2) && m.t.size() == s.t.size()) { for (u32 j : ja) if (j < m.t.size()) m.t[j] = s.t[j]; m.idx = s.idx; }
+                else if (&m == &a3 && m.t.size() == s.t.size()) { for (u32 j : ja) if (j >> 31 && (j & 0x7fffffffu) < m.t.size()) m.t[j & 0x7fffffffu] = s.t[j & 0x7fffffffu]; m.idx = s.idx; } else m = s; }
             else if constexpr (std::is_array_v<T>) memcpy(&m, &s, sizeof m); else m = s; });
         jr.assign(sl, sl + NC); jm.clear(); jw.clear(); ja.clear(); }
     // Indices that a damaged state could push out of range; checked after loading.
@@ -340,6 +341,7 @@ template <bool FAST> struct ModelT {
             int r = int((i64(a.t[ix] >> 16) * (176 - f) + i64(a.t[ix + 1] >> 16) * f) / 176); a.idx = ix + (f >= 88); wt = r; return r; };
         int r1, r2 = 0; apm(a1, c0 | (mbit < 0 ? 0 : 256 + 256 * u32(mbit)), r1); if constexpr (!FAST) apm(a2, (hs(c4 & 0xffff, c0) >> 8) & 16383, r2);
         int p = FAST ? (p0 + r1 + 1) >> 1 : (p0 * 2 + r1 + r2 + 2) >> 2;
+        if (sse3) { int r3; apm(a3, (std::min(u32(mlen), 15u) * 3 + u32(mbit + 1)) * 256 + c0, r3); p = (p0 * 2 + r1 * 3 + r2 * 3 + r3 * 2 + 5) / 10; }
         pr = std::clamp(p, 24, 65536 - 24);
         if (mlen >= 32 || px > 2300 || px < -2300) pr = std::clamp(p, 2, 65534);
     }
@@ -355,7 +357,7 @@ template <bool FAST> struct ModelT {
         { i32* W = &w2[size_t(sel2) * NS]; i32 e = ((tgt - squash(px)) * T_(1, 6)) >> 5;
           for (int m = 0; m < NS; m++) W[m] = std::clamp(W[m] + ((st1[m] * e + 32768) >> 16), -524288, 524287); }
         EFEX_TICK(1);
-        a1.upd(y); if constexpr (!FAST) a2.upd(y); if (journal) { ja.push_back(a1.idx); ja.push_back(a2.idx); }
+        a1.upd(y); if constexpr (!FAST) a2.upd(y); if (sse3) a3.upd(y); if (journal) { ja.push_back(a1.idx); ja.push_back(a2.idx); if (sse3) ja.push_back(u32(a3.idx) | 0x80000000u); }
         if (mbit >= 0) { mm.upd(mbit == y); if (mbit != y) mlen = 0; }
         const int lim = T_(2, 40);
         Slot* tab = table.data(); u32* EFEX_RESTRICT M = sm.data(); const i32* R = RC.r;
@@ -414,9 +416,10 @@ inline bool looks_text(const u8* d, size_t n) { const size_t m = std::min<size_t
 // Payload: u16le = record length (bits 0-10) | flags << 11, then the range coded bytes. Flag bit 11: Markdown line context;
 // bit 12: hash table up to 2^22 slots instead of 2^20; bit 13: three slots per input byte (instead of 1.5), up to 2^22.
 // The encoder sets the one bit that gives the dense table size, and none when the size equals the 3.2 rule.
+// Bit 14 (codec 5 only; written since 3.3): a third SSE stage keyed by match length, expected bit and partial byte.
 template <class M> inline int cmx_bits(size_t n, u32 flags) { return flags & 4 ? M::pick_bits(n * 2, M::WIDE) : M::pick_bits(n, flags & 2 ? M::WIDE : 0); }
 template <class M> inline u32 cmx_table_flag(size_t n) { const int d = M::pick_bits(n * 2, M::WIDE); return d == M::pick_bits(n) ? 0 : d == M::pick_bits(n, M::WIDE) ? 2 : 4; }
-template <class M = Model> inline Bytes cmx_encode_r(const u8* d, size_t n, u32 rec, u32 flags = 1) { flags |= cmx_table_flag<M>(n);
+template <class M = Model> inline Bytes cmx_encode_r(const u8* d, size_t n, u32 rec, u32 flags = 1) { flags |= cmx_table_flag<M>(n) | (std::is_same_v<M, Model> ? 8u : 0u);
     auto m = std::make_unique<M>(n, cmx_bits<M>(n, flags), rec, flags); const u32 f = rec | flags << 11; Bytes y{u8(f), u8(f >> 8)}, b = encode_with(*m, d, n); y.insert(y.end(), b.begin(), b.end()); return y; }
 template <class M = Model> inline Bytes cmx_encode(const Bytes& x, int sc = -1) { if (sc < 0) sc = looks_text(x.data(), x.size());
     const u32 r = find_record(x.data(), x.size()); if (!r) return cmx_encode_r<M>(x.data(), x.size(), 0, sc);
@@ -425,7 +428,7 @@ template <class M = Model> inline Bytes cmx_encode(const Bytes& x, int sc = -1) 
     if (a * 100 < b * 88) return cmx_encode_r<M>(x.data(), x.size(), r, sc);
     Bytes p = cmx_encode_r<M>(x.data(), x.size(), 0, sc); if (a * 100 > b * 103) return p;
     Bytes q = cmx_encode_r<M>(x.data(), x.size(), r, sc); return q.size() < p.size() ? q : p; }
-template <class M = Model> inline Bytes cmx_decode(const u8* d, size_t len, size_t n) { if (len < 2) throw std::runtime_error("cmx: short payload"); const u32 f = u32(d[0] | d[1] << 8), r = f & 2047; if (r == 1 || r > 1024) throw std::runtime_error("cmx: record length"); if (f >> 14) throw std::runtime_error("cmx: unknown flags");
+template <class M = Model> inline Bytes cmx_decode(const u8* d, size_t len, size_t n) { if (len < 2) throw std::runtime_error("cmx: short payload"); const u32 f = u32(d[0] | d[1] << 8), r = f & 2047; if (r == 1 || r > 1024) throw std::runtime_error("cmx: record length"); if (f >> 15 || (!std::is_same_v<M, Model> && f >> 14)) throw std::runtime_error("cmx: unknown flags");
     const u32 t = f >> 11 & 6;  // 0: the 3.2 table rule; 2: written by the encoder of commit 2bc8384 or by a part where it is the dense size
     if (t == 6 || (t == 2 && M::pick_bits(n, M::WIDE) == M::pick_bits(n)) || (t == 4 && cmx_table_flag<M>(n) != 4)) throw std::runtime_error("cmx: table flag");
     auto m = std::make_unique<M>(n, cmx_bits<M>(n, f >> 11), r, f >> 11); return decode_with(*m, d + 2, len - 2, n); }

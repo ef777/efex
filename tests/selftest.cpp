@@ -50,6 +50,11 @@ int main(int c, char** v) {
         Model w(*p.base); Bytes full = encode_with(w, m[size_t(i)].data(), m[size_t(i)].size()); if (t[0] == 3) CHECK(Bytes(t.end() - long(full.size()), t.end()) == full);
         if (i % 3 == 2) { for (auto& q : t) if (rnd(4) == 0) q = u8(rnd(256)); try { s.decode(t); } catch (const std::exception&) {} } else CHECK(s.decode(t) == m[size_t(i)]);
         s.work.restore(*p.base); CHECK(state_save(s.work) == base); } }
+    // flag 8 (third SSE stage): journaled restore stays exact; codec 9 refuses payload bit 14; clearing the bit changes the model
+    { Model b(big.size() + 4096, 16, 0, 9); model_train(b, big.data(), 3000); const std::vector<u8> base = state_save(b); Model w(b); w.start_journal();
+      for (int i = 0; i < 5; i++) { encode_with(w, m[size_t(i)].data(), m[size_t(i)].size()); w.restore(b); CHECK(state_save(w) == base); }
+      Bytes y = cmx_encode(doc); CHECK(y[1] & 0x40); CHECK(cmx_decode(y.data(), y.size(), doc.size()) == doc); Bytes z = y; z[1] &= 0xbf; CHECK(rejects([&] { if (cmx_decode(z.data(), z.size(), doc.size()) != doc) throw std::runtime_error("changed"); }));
+      Bytes f = cmx_encode<ModelFast>(doc); CHECK(!(f[1] & 0x40)); f[1] |= 0x40; CHECK(rejects([&] { cmx_decode<ModelFast>(f.data(), f.size(), doc.size()); })); }
     size_t cut_tried = 0, cut_accepted = 0;
     // adaptive channel: lost messages are never learnt, both ends stay identical, other epochs and diverged ends are refused
     { Channel A(big, 4096), B(big, 4096), C(big, 4096); std::vector<Bytes> sent; size_t got = 0;
