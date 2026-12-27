@@ -1,5 +1,5 @@
 // age v1 file encryption (https://age-encryption.org/v1) on libsodium primitives.
-// X25519 recipients and scrypt passphrases. No armor. The format is interoperable with the reference age tool;
+// X25519 and post-quantum mlkem768x25519 (X-Wing, via HPKE) recipients and scrypt passphrases. No armor. The format is interoperable with the reference age tool;
 // nothing here is a new cryptographic design.
 #pragma once
 #include <sodium.h>
@@ -60,6 +60,18 @@ inline Bytes seal(const Bytes& key, const uint8_t* nonce12, const uint8_t* p, si
 inline bool open(const Bytes& key, const uint8_t* nonce12, const uint8_t* c, size_t n, uint8_t* out) { unsigned long long l = 0;
     return n >= TAG && crypto_aead_chacha20poly1305_ietf_decrypt(out, &l, nullptr, c, n, nullptr, 0, nonce12, key.data()) == 0; }
 inline Bytes random(size_t n) { Bytes b(n); randombytes_buf(b.data(), n); return b; }
+
+// ---------- HPKE (RFC 9180) base mode for the mlkem768x25519 recipient: KEM X-Wing (0x647a), HKDF-SHA256, ChaCha20-Poly1305 ----------
+inline Bytes cat(std::initializer_list<Bytes> v) { Bytes o; for (auto& b : v) o.insert(o.end(), b.begin(), b.end()); return o; }
+inline Bytes str(const std::string& t) { return Bytes(t.begin(), t.end()); }
+inline const Bytes& hpke_suite() { static const Bytes s{'H', 'P', 'K', 'E', 0x64, 0x7a, 0x00, 0x01, 0x00, 0x03}; return s; }
+inline Bytes labeled_extract(const Bytes& salt, const std::string& label, const Bytes& ikm) { return hmac(salt, cat({str("HPKE-v1"), hpke_suite(), str(label), ikm})); }
+inline Bytes labeled_expand(const Bytes& prk, const std::string& label, const Bytes& info, size_t L) { // L <= 32: one HMAC block
+    Bytes m = cat({Bytes{uint8_t(L >> 8), uint8_t(L)}, str("HPKE-v1"), hpke_suite(), str(label), info}); m.push_back(1); Bytes o = hmac(prk, m); o.resize(L); return o; }
+inline void hpke_key_schedule(const Bytes& shared, const std::string& info, Bytes& key, Bytes& nonce) {
+    const Bytes ctx = cat({Bytes{0}, labeled_extract({}, "psk_id_hash", {}), labeled_extract({}, "info_hash", str(info))});
+    Bytes secret = labeled_extract(shared, "secret", {}); key = labeled_expand(secret, "key", ctx, 32); nonce = labeled_expand(secret, "base_nonce", ctx, 12); sodium_memzero(secret.data(), secret.size()); }
+constexpr const char* PQ_INFO = "age-encryption.org/mlkem768x25519";
 static const uint8_t ZERO12[12] = {};
 
 struct Stanza { std::vector<std::string> args; Bytes body; };
@@ -67,18 +79,32 @@ inline void write_stanza(std::string& h, const Stanza& s) { h += "->"; for (auto
     for (size_t i = 0; i <= b.size(); i += 64) h += b.substr(i, 64) + "\n"; }
 
 // ---------- identities and recipients ----------
-struct X25519 { Bytes pub, sec; };
-inline X25519 keygen() { X25519 k{Bytes(32), random(32)}; crypto_scalarmult_base(k.pub.data(), k.sec.data()); return k; }
-inline std::string public_string(const Bytes& pub) { return bech32("age", pub.data(), 32, false); }
-inline std::string secret_string(const Bytes& sec) { return bech32("age-secret-key-", sec.data(), 32, true); }
-inline Bytes parse_recipient(const std::string& s) { Bytes p = unbech32(s, "age"); if (p.size() != 32) throw Error("recipient length"); return p; }
-inline X25519 parse_identity(const std::string& s) { X25519 k{Bytes(32), unbech32(s, "age-secret-key-")}; if (k.sec.size() != 32) throw Error("identity length"); crypto_scalarmult_base(k.pub.data(), k.sec.data()); return k; }
+// A key is either X25519 (pq = false, 32-byte public key) or the X-Wing hybrid (pq = true, 32-byte seed, 1216-byte public key).
+struct X25519 { Bytes pub, sec; bool pq = false; };
+inline X25519 keygen(bool pq = false) { X25519 k{Bytes(pq ? crypto_kem_xwing_PUBLICKEYBYTES : 32), random(32), pq};
+    if (!pq) { crypto_scalarmult_base(k.pub.data(), k.sec.data()); return k; }
+    Bytes sk(crypto_kem_xwing_SECRETKEYBYTES); crypto_kem_xwing_seed_keypair(k.pub.data(), sk.data(), k.sec.data()); k.sec = sk; return k; }
+inline std::string public_string(const X25519& k) { return k.pq ? bech32("age1pq", k.pub.data(), k.pub.size(), false) : bech32("age", k.pub.data(), 32, false); }
+inline std::string secret_string(const X25519& k) { return bech32(k.pq ? "age-secret-key-pq-" : "age-secret-key-", k.sec.data(), 32, true); }
+struct Recipient { Bytes pub; bool pq = false; };
+inline Recipient parse_recipient(const std::string& s) {
+    if (s.rfind("age1pq1", 0) == 0) { Bytes p = unbech32(s, "age1pq"); if (p.size() != crypto_kem_xwing_PUBLICKEYBYTES) throw Error("recipient length"); return {p, true}; }
+    Bytes p = unbech32(s, "age"); if (p.size() != 32) throw Error("recipient length"); return {p, false}; }
+inline X25519 parse_identity(const std::string& s) {
+    std::string l = s; for (auto& c : l) c = char(tolower(c));
+    if (l.rfind("age-secret-key-pq-1", 0) == 0) { Bytes seed = unbech32(s, "age-secret-key-pq-"); if (seed.size() != 32) throw Error("identity length");
+        X25519 k{Bytes(crypto_kem_xwing_PUBLICKEYBYTES), Bytes(crypto_kem_xwing_SECRETKEYBYTES), true}; crypto_kem_xwing_seed_keypair(k.pub.data(), k.sec.data(), seed.data()); sodium_memzero(seed.data(), 32); return k; }
+    X25519 k{Bytes(32), unbech32(s, "age-secret-key-")}; if (k.sec.size() != 32) throw Error("identity length"); crypto_scalarmult_base(k.pub.data(), k.sec.data()); return k; }
 
 inline Stanza wrap_x25519(const Bytes& file_key, const Bytes& to) {
     Bytes e = random(32), E(32), shared(32); crypto_scalarmult_base(E.data(), e.data());
     if (crypto_scalarmult(shared.data(), e.data(), to.data()) != 0) throw Error("bad recipient");
     Bytes salt = E; salt.insert(salt.end(), to.begin(), to.end()); Bytes k = hkdf(shared, salt, "age-encryption.org/v1/X25519");
     sodium_memzero(e.data(), 32); return {{"X25519", b64(E.data(), 32)}, seal(k, ZERO12, file_key.data(), file_key.size())}; }
+inline Stanza wrap_pq(const Bytes& file_key, const Bytes& to) {
+    Bytes ct(crypto_kem_xwing_CIPHERTEXTBYTES), ss(32), key, nonce; if (crypto_kem_xwing_enc(ct.data(), ss.data(), to.data()) != 0) throw Error("X-Wing encapsulation");
+    hpke_key_schedule(ss, PQ_INFO, key, nonce); sodium_memzero(ss.data(), 32); Bytes body = seal(key, nonce.data(), file_key.data(), file_key.size()); sodium_memzero(key.data(), 32);
+    return {{"mlkem768x25519", b64(ct.data(), ct.size())}, body}; }
 inline Stanza wrap_scrypt(const Bytes& file_key, const std::string& pass, int logn) {
     Bytes salt = random(16), s(std::string("age-encryption.org/v1/scrypt").size()); memcpy(s.data(), "age-encryption.org/v1/scrypt", s.size()); s.insert(s.end(), salt.begin(), salt.end());
     Bytes k(32); if (crypto_pwhash_scryptsalsa208sha256_ll((const uint8_t*)pass.data(), pass.size(), s.data(), s.size(), uint64_t(1) << logn, 8, 1, k.data(), 32) != 0) throw Error("scrypt");
@@ -118,9 +144,11 @@ inline Bytes decrypt_payload(const Bytes& file_key, const uint8_t* d, size_t len
 
 // ---------- whole files ----------
 inline std::string mac_of(const Bytes& file_key, const uint8_t* h, size_t n) { Bytes k = hkdf(file_key, {}, "header"); Bytes m = hmac(k, Bytes(h, h + n)); return b64(m.data(), 32); }
-inline Bytes encrypt(const Bytes& x, const std::vector<Bytes>& to, const std::string* pass, int logn = 18) {
-    init(); if (to.empty() == !pass) throw Error("give recipients or a passphrase, not both"); Bytes fk = random(16);
-    std::string h = "age-encryption.org/v1\n"; if (pass) write_stanza(h, wrap_scrypt(fk, *pass, logn)); for (auto& r : to) write_stanza(h, wrap_x25519(fk, r));
+inline Bytes encrypt(const Bytes& x, const std::vector<Recipient>& to, const std::string* pass, int logn = 18) {
+    init(); if (to.empty() == !pass) throw Error("give recipients or a passphrase, not both");
+    size_t npq = 0; for (auto& r : to) npq += r.pq; if (npq && npq != to.size()) throw Error("post-quantum and X25519 recipients in one file would undo the post-quantum protection");
+    Bytes fk = random(16);
+    std::string h = "age-encryption.org/v1\n"; if (pass) write_stanza(h, wrap_scrypt(fk, *pass, logn)); for (auto& r : to) write_stanza(h, r.pq ? wrap_pq(fk, r.pub) : wrap_x25519(fk, r.pub));
     h += "---"; h += " " + mac_of(fk, (const uint8_t*)h.data(), h.size()) + "\n"; Bytes out(h.begin(), h.end()), p = encrypt_payload(fk, x); out.insert(out.end(), p.begin(), p.end()); sodium_memzero(fk.data(), 16); return out; }
 
 inline Bytes decrypt(const Bytes& f, const std::vector<X25519>& ids, const std::string* pass) {
@@ -128,6 +156,7 @@ inline Bytes decrypt(const Bytes& f, const std::vector<X25519>& ids, const std::
     bool has_scrypt = false; for (auto& s : h.st) has_scrypt |= !s.args.empty() && s.args[0] == "scrypt";
     for (auto& s : h.st) { // well-formedness of known stanza types is checked even when they are not ours
         if (s.args[0] == "X25519" && (s.args.size() != 2 || s.body.size() != 32 || unb64(s.args[1]).size() != 32)) throw HeaderError("malformed X25519 stanza");
+        if (s.args[0] == "mlkem768x25519" && (s.args.size() != 2 || s.body.size() != 32 || unb64(s.args[1]).size() != crypto_kem_xwing_CIPHERTEXTBYTES)) throw HeaderError("malformed mlkem768x25519 stanza");
         if (s.args[0] == "scrypt") { if (s.args.size() != 3 || s.body.size() != 32 || unb64(s.args[1]).size() != 16) throw HeaderError("malformed scrypt stanza");
             const std::string& w = s.args[2]; if (w.empty() || w.size() > 2 || w[0] == '0') throw HeaderError("scrypt work factor"); for (char c : w) if (c < '0' || c > '9') throw HeaderError("scrypt work factor"); } }
     if (has_scrypt && h.st.size() != 1) throw HeaderError("scrypt stanza must be alone");
@@ -135,7 +164,11 @@ inline Bytes decrypt(const Bytes& f, const std::vector<X25519>& ids, const std::
         Bytes salt = unb64(s.args[1]), m(std::string("age-encryption.org/v1/scrypt").size()); memcpy(m.data(), "age-encryption.org/v1/scrypt", m.size()); m.insert(m.end(), salt.begin(), salt.end());
         Bytes k(32); if (crypto_pwhash_scryptsalsa208sha256_ll((const uint8_t*)pass->data(), pass->size(), m.data(), m.size(), uint64_t(1) << logn, 8, 1, k.data(), 32) != 0) throw Error("scrypt");
         Bytes key(16); if (!open(k, ZERO12, s.body.data(), 32, key.data())) throw NoMatch("incorrect passphrase"); fk = key; }
-    for (auto& id : ids) { if (!fk.empty()) break; for (auto& s : h.st) { if (s.args[0] != "X25519") continue;
+    for (auto& id : ids) { if (!fk.empty() || !id.pq) continue; for (auto& s : h.st) { if (s.args[0] != "mlkem768x25519") continue;
+        Bytes ct = unb64(s.args[1]), ss(32), key, nonce, out(16); if (crypto_kem_xwing_dec(ss.data(), ct.data(), id.sec.data()) != 0) continue;
+        hpke_key_schedule(ss, PQ_INFO, key, nonce); sodium_memzero(ss.data(), 32); const bool ok = open(key, nonce.data(), s.body.data(), 32, out.data()); sodium_memzero(key.data(), 32);
+        if (ok) { fk = out; break; } } }
+    for (auto& id : ids) { if (!fk.empty() || id.pq) continue; for (auto& s : h.st) { if (s.args[0] != "X25519") continue;
         Bytes E = unb64(s.args[1]), shared(32); if (crypto_scalarmult(shared.data(), id.sec.data(), E.data()) != 0) throw HeaderError("low-order X25519 share");
         Bytes salt = E; salt.insert(salt.end(), id.pub.begin(), id.pub.end()); Bytes k = hkdf(shared, salt, "age-encryption.org/v1/X25519"), key(16);
         if (open(k, ZERO12, s.body.data(), 32, key.data())) { fk = key; break; } } }

@@ -1,0 +1,12 @@
+test_md5.md -solid: 838116 kind 2 kodekler 5  acma 29.12s ayni
+test_md5.md varsayilan: 853876 kind 2 kodekler 55555:  acma 13.97s ayni
+test_md5.md -part 256: 923803 kind 3 kodekler :::::::::::::::::  acma 10.42s ayni
+test_md5.md -part 128: 963486 kind 3 kodekler ::::::::::::::::::::::::::::::::::  acma 9.98s ayni
+tr_wikipedia.txt -solid: 245454 kind 2 kodekler 5  acma 6.27s ayni
+tr_wikipedia.txt varsayilan: 245454 kind 2 kodekler 5  acma 5.95s ayni
+tr_wikipedia.txt -part 256: 263323 kind 2 kodekler ::::  acma 3.58s ayni
+tr_wikipedia.txt -part 128: 273573 kind 2 kodekler ::::::::  acma 3.73s ayni
+sil_webster -solid: 183617 kind 2 kodekler 5  acma 5.80s ayni
+sil_webster varsayilan: 183617 kind 2 kodekler 5  acma 5.84s ayni
+sil_webster -part 256: 206155 kind 2 kodekler ::::  acma 3.67s ayni
+sil_webster -part 128: 219075 kind 2 kodekler ::::::::  acma 3.13s ayni

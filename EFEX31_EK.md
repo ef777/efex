@@ -99,6 +99,11 @@ Ayar kararları `corpus/dev` üzerinde verildi; sonuçlar ayrılmış `corpus/te
 | Parçaları önbilgiyle ısıtıp bölmek | 256 KiB parçada bölme kaybı %9,3 → %4,9; yeterli değil |
 | Çatallanan model (parça i, ata parçanın bitiş durumundan başlar) | 1 MB dosyada yıldız düzeni kaybı %10 → %1,5–2, ama 8 MB'da omurga düzeninde bile +%7,5; biçime eklenmedi |
 | Uzun tekrar ayıklama, her yerde | 4 MB karışık dosyada +%2,9, ikili Silesia birleşiminde +%1,8. Bu yüzden yalnız parçalar arası ve yalnız metin |
+| Daha küçük parçalarla paralel açma (`-part 256`, `-part 128`; `results/test_paralel.txt`) | 5 MB Markdown: 853.876 → 923.803 (+%8,2) ve 963.486 (+%12,8); açma 13,97 s → 10,42 s. Başka bir yük altında hız kazancı kaybı karşılamadı |
+| PGO ve `-march=native` | 0,186 → 0,179 ve 0,184 MB/sn; fark yok |
+| 128 KiB sentetik gömülü metin | 64 KiB'a göre yalnız −%0,9 daha; eğitim süresi iki kat. Benimsenmedi |
+
+**Şifreleme:** age'in kuantum sonrası hibrit alıcısı (`mlkem768x25519`: X-Wing KEM, HKDF-SHA256, ChaCha20-Poly1305 ile HPKE temel kipi) libsodium 1.0.23 üzerine eklendi. libsodium paketi, yayımlanan minisign anahtarıyla `tests/minisign_verify.c` kullanılarak doğrulandı; indirme betiği SHA-256'yı sabitler. Sonuç: zırhsız 110 CCTV vektörü geçti (18'i hibrit), age 1.4 ile hibrit anahtarda iki yönlü uyum sağlandı ve karışık alıcılar reddediliyor. `efex keygen` artık varsayılan olarak hibrit anahtar üretir. Windows derlemesi de imzası doğrulanmış MSVC libsodium paketiyle şifrelemeyi içerir; aynı 110 vektörü geçer ve Linux ile resmî age dosyalarını iki yönde açar.
 
 **Bulunan hata:** CMX-hızlı'da (kodek 9) `sel[1]` ve `sel[2]` boyu 1 olan diziye yazılıyordu (UBSan). Taşan değerler kullanılmadan önce yeniden yazıldığı için çıktı değişmiyordu; düzeltme sonrası kodek 9 dosyaları bayt bayt aynı kaldı.
 

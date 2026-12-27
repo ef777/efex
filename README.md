@@ -43,7 +43,7 @@ Kurulu bir Türkçe modelle (`-m`), kısa belge ve mesajlarda kazanç büyüyor.
 - **Bağımsız mesaj kipi:** her mesaj aynı değişmez modelden başlar. Bir mesajın kaybolması veya sıranın değişmesi diğerlerini bozmaz.
 - **Güvenli okuyucu:** CRC, ofset, pencere ve kanonik sonlandırma denetlenir. Testlerde bozuk dosyalar ya reddedildi ya da yine doğru çıktı verdi.
 - **EFEX 3.0 uyumu:** `-rev1` ile üretilen dosyalar, 3.0 Python referansıyla bayt bayt aynıdır.
-- **Şifreleme:** sıkıştırılmış dosya, standart bir age v1 dosyasının içine konur. Kendi kripto tasarımı yoktur: libsodium üzerinde X25519 anahtar ve scrypt parola kullanılır. 92 resmî C2SP test vektörü geçti. Resmî `age` ile her iki yönde açılıyor; yanlış anahtar, yanlış parola ve bozuk dosya reddediliyor.
+- **Şifreleme:** sıkıştırılmış dosya, standart bir age v1 dosyasının içine konur. Kendi kripto tasarımı yoktur: libsodium 1.0.23 üzerinde kuantum sonrası hibrit anahtar (ML-KEM-768 + X25519, yani X-Wing, HPKE ile; age 1.4'ün varsayılanı), klasik X25519 anahtar ve scrypt parola desteklenir. Zırhsız 110 resmî C2SP test vektörünün hepsi geçti, 18 hibrit vektör dahil. Resmî `age` 1.4 ile her iki yönde ve her iki anahtar türüyle açılıyor; yanlış anahtar, yanlış parola ve bozuk dosya reddediliyor. Hibrit ve klasik alıcıları aynı dosyada karıştırmak reddedilir, çünkü kuantum sonrası korumayı boşa çıkarır.
 - **Profiller:** `-mid` 6 bağlamlı modeldir (kodek 9); yaklaşık 2 kat hızlıdır, çıktısı %2–11 büyüktür. 1 MiB'den büyük dosyalar varsayılan olarak 1 MiB'lik bağımsız parçalara bölünür ve paralel açılır; `-solid` bunu kapatır. Markdown satır türü bağlamı (başlık, liste, tablo sütunu, kod bloğu) metin parçalarında açılır ve küçük Markdown dosyalarında %0,5 kazandırır.
 - **Gömülü önbilgi (kodek 10):** 64 KiB'lik sentetik iki dilli metin, binary'nin içinde zstd ile sıkıştırılmış olarak durur (27,6 KB). 256 KiB'a kadar olan parçalar onunla ısıtılmış bir modelden başlar. Model dosyası gerekmez.
 - **Uzun tekrar ayıklama (kind 3):** birden çok parçaya bölünen dosyalarda, kaynağı daha önceki bir parçada olan 64 bayttan uzun tekrarlar referansa çevrilir. Parçalar yine bağımsız ve paralel açılır; referanslar en sonda bellek kopyasıyla çözülür. Yalnız metin parçalarında çalışır, çünkü ikili kayıt verisinde hizayı bozup oranı düşürüyordu. 8 MB'lık bir Markdown derlemesinde 1.389.238 bayttan 1.261.076 bayta indi (−%9,2). Bu dosya eğitim kümesinden geliyor; ayrılmış 5 MB'lık Markdown derlemesinde tekrar azdı ve ayıklama hiç devreye girmedi. `-nodedup` kapatır.
@@ -52,7 +52,8 @@ Kurulu bir Türkçe modelle (`-m`), kısa belge ve mesajlarda kazanç büyüyor.
 
 ```bash
 bash build.sh               # Linux / WSL; zstd 1.5.7'yi indirip SHA-256 ile doğrular
-bash tests/get_sodium.sh    # şifreleme için libsodium (sonra build.sh'yi yeniden çalıştırın)
+bash tests/get_sodium.sh    # şifreleme için libsodium 1.0.23, SHA-256 ile doğrulanır (sonra build.sh'yi yeniden çalıştırın)
+powershell -File tests\get_sodium_windows.ps1   # Windows'ta şifreleme için libsodium 1.0.23 (SHA-256 ile doğrulanır)
 build_windows.bat           # Windows, MSVC 2019 Build Tools; önce bash build.sh ile zstd'yi indirin
 ```
 
@@ -63,7 +64,7 @@ efex c -m model.efx girdi.txt cikti.efx      # kurulu modelle; açarken de aynı
 efex c -fast ...                             # yalnız zstd ve D1/D2; hızlı açılır
 efex c -mid ...                              # 6 bağlamlı model, yaklaşık 2 kat hızlı
 efex c -solid ...                            # tek parça: en küçük çıktı, paralel açma yok
-efex keygen anahtar.txt                      # X25519 anahtarı; ekrana açık anahtarı yazar
+efex keygen anahtar.txt                      # kuantum sonrası hibrit anahtar (age1pq...); -classic ile X25519
 efex c -r age1... girdi.md cikti.age         # sıkıştır ve şifrele; açarken: efex d -i anahtar.txt cikti.age geri.md
 efex c -p girdi.md cikti.age                 # parolayla (EFEX_PASSPHRASE ya da terminalden sorar)
 efex b dosya...                              # ölçüm; dosya yazmaz
@@ -85,8 +86,7 @@ bash tests/age_interop.sh                                           # resmî age
 
 ## Yapılmayanlar
 
-- Kuantum sonrası hibrit age anahtarları (ML-KEM-768 + X25519; age 1.4'ün varsayılanı) ve ASCII armor. Şimdilik klasik anahtar için `age-keygen -pq=false` kullanılmalı.
-- Windows derlemesinde şifreleme (libsodium henüz yalnız Linux/WSL derlemesinde bağlı).
+- age ASCII armor ve donanım anahtarları için etiketli alıcılar (`p256tag`, `mlkem768p256tag`).
 - zstd düzeyinde hız. Bağlam karıştırmada her bit sırayla tahmin edildiği için ince ayarla buraya yaklaşılamıyor; denenen yollar `EFEX31_EK.md` §9'da.
 - Flutter/Rust bağlantısı, gerçek telefon ve ESP32 ölçümleri.
 - 24 saatlik fuzz testi.
@@ -137,7 +137,7 @@ With an installed Turkish model (`-m`), the gain grows on short documents and me
 - **Independent message mode:** every message starts from the same immutable model, so losing or reordering one message never breaks the others.
 - **Bounded reader:** checks CRCs, offsets, the window size and canonical termination. In testing, corrupted files were either rejected or still decoded correctly.
 - **EFEX 3.0 compatibility:** files written with `-rev1` are byte-identical to the 3.0 Python reference.
-- **Encryption:** the compressed file is placed inside a standard age v1 file. There is no home-made cryptography: X25519 keys and scrypt passphrases are built on libsodium. All 92 C2SP test vectors pass. Files open both ways with the reference `age`, and wrong keys, wrong passphrases and damaged files are rejected.
+- **Encryption:** the compressed file is placed inside a standard age v1 file. There is no home-made cryptography. On libsodium 1.0.23 it supports post-quantum hybrid keys (ML-KEM-768 + X25519, that is X-Wing through HPKE; the age 1.4 default), classic X25519 keys and scrypt passphrases. All 110 non-armored C2SP test vectors pass, including 18 hybrid ones. Files open both ways with the reference `age` 1.4 with either key type, and wrong keys, wrong passphrases and damaged files are rejected. Mixing hybrid and classic recipients in one file is refused, because it would undo the post-quantum protection.
 - **Profiles:** `-mid` is a six-context model (codec 9), about twice as fast with 2–11% larger output. Files over 1 MiB are split by default into independent 1 MiB parts that decode in parallel; `-solid` turns this off. A Markdown line-kind context (heading, list, table column, code block) is used on text parts and gains 0.5% on small Markdown files.
 - **Built-in prior (codec 10):** 64 KiB of synthetic bilingual text, stored zstd-compressed inside the binary (27.6 KB). Parts up to 256 KiB start from a model warmed on it. No model file is needed.
 - **Long-range dedup (kind 3):** in files split into several parts, repeats longer than 64 bytes whose source lies in an earlier part become references. Parts still decode independently and in parallel; references are resolved at the end with memory copies. It runs on text parts only, because on binary record data it broke the alignment and cost ratio. On an 8 MB Markdown collection it went from 1,389,238 to 1,261,076 bytes (9.2% smaller). That file comes from the training set; the held-out 5 MB Markdown collection had few repeats and dedup did not trigger. `-nodedup` turns it off.
@@ -146,7 +146,8 @@ With an installed Turkish model (`-m`), the gain grows on short documents and me
 
 ```bash
 bash build.sh               # Linux / WSL; downloads zstd 1.5.7 and checks its SHA-256
-bash tests/get_sodium.sh    # libsodium for encryption (then run build.sh again)
+bash tests/get_sodium.sh    # libsodium 1.0.23 for encryption, checked by SHA-256 (then run build.sh again)
+powershell -File tests\get_sodium_windows.ps1   # libsodium 1.0.23 for encryption on Windows (checked by SHA-256)
 build_windows.bat           # Windows, MSVC 2019 Build Tools; run bash build.sh first to fetch zstd
 ```
 
@@ -157,7 +158,7 @@ efex c -m model.efx in.txt out.efx      # with an installed model; decoding need
 efex c -fast ...                        # zstd and D1/D2 only; fast to decode
 efex c -mid ...                         # six-context model, about twice as fast
 efex c -solid ...                       # one part: smallest output, no parallel decoding
-efex keygen key.txt                     # X25519 key; prints the public key
+efex keygen key.txt                     # post-quantum hybrid key (age1pq...); X25519 with -classic
 efex c -r age1... in.md out.age         # compress and encrypt; decrypt with: efex d -i key.txt out.age back.md
 efex c -p in.md out.age                 # passphrase (EFEX_PASSPHRASE, or asked on the terminal)
 efex b files...                         # benchmark; writes no files
@@ -179,8 +180,7 @@ The 3.2 table fingerprints and golden vectors are identical under GCC x86‑64 a
 
 ## Not done yet
 
-- Post-quantum hybrid age keys (ML-KEM-768 + X25519, the age 1.4 default) and ASCII armor. For now, use `age-keygen -pq=false` for a classic key.
-- Encryption in the Windows build (libsodium is linked only in the Linux/WSL build so far).
+- age ASCII armor and the tagged recipients for hardware keys (`p256tag`, `mlkem768p256tag`).
 - zstd-level speed. Context mixing predicts every bit in sequence, so tuning cannot get close; the approaches tried are in `EFEX31_EK.md` §9.
 - Flutter/Rust bindings and measurements on real phones and ESP32.
 - A 24-hour fuzzing run.

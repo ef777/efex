@@ -22,7 +22,7 @@ static void save(const std::string& p, const Bytes& b, bool force) { // publish 
 static int usage() { std::cerr <<
     "efex c [-fast|-mid|-full|-solid|-nodedup|-rev1|-exact] [-m model.efx] [-j N] [-f] [-r age1...] [-R recipients.txt] [-p] in out\n"
     "efex d [-m model.efx] [-j N] [-f] [-i identity.txt] [-p] in out\n"
-    "efex keygen identity.txt         (X25519 key; prints the public key)\n"
+    "efex keygen [-classic] identity.txt  (post-quantum ML-KEM-768 + X25519 key, or X25519 with -classic; prints the public key)\n"
     "efex t file... | efex l file | efex b file...\n"
     "-mid: six-context model, about twice as fast. -solid: one CMX part up to 16 MiB (default 1 MiB parts decode in parallel).\n"
     "Files over one part: long repeats across parts become references first (-nodedup turns this off).\n"
@@ -41,22 +41,22 @@ static std::vector<std::string> key_lines(const std::string& p) { std::vector<st
     while (std::getline(f, t)) { while (!t.empty() && (t.back() == '\r' || t.back() == ' ')) t.pop_back(); if (!t.empty() && t[0] != '#') o.push_back(t); } return o; }
 
 int main(int c, char** v) { try {
-    if (c < 3) return usage(); std::string cmd = v[1]; Options o; Limits L; bool force = false, pass = false; Bytes prior; std::vector<std::string> a, rec, ids;
+    if (c < 3) return usage(); std::string cmd = v[1]; Options o; Limits L; bool force = false, pass = false, classic = false; Bytes prior; std::vector<std::string> a, rec, ids;
     for (int i = 2; i < c; i++) { std::string s = v[i]; const bool more = i + 1 < c;
         if (s == "-fast") o.archive = false; else if (s == "-mid") o.mid = true; else if (s == "-solid") o.part = PART2; else if (s == "-nodedup") o.dedup = false; else if (s == "-part" && more) o.part = size_t(std::clamp(atoi(v[++i]), 64, 16384)) * 1024 / GRID * GRID; else if (s == "-full") o.full = true; else if (s == "-rev1") o.rev = 1, o.exact = true; else if (s == "-exact") o.exact = true; else if (s == "-f") force = true;
         else if (s == "-m" && more) { prior = load(v[++i]); if (prior.size() > 4 && !memcmp(prior.data(), "EFX3", 4)) prior = unpack(prior.data(), prior.size()); if (prior.empty() || prior.size() > PRIOR_MAX) throw Error("model size"); o.prior = L.prior = &prior; }
         else if (s == "-j" && more) o.threads = L.threads = unsigned(std::max(1, atoi(v[++i])));
         else if (s == "-r" && more) rec.push_back(v[++i]); else if (s == "-R" && more) { for (auto& k : key_lines(v[++i])) rec.push_back(k); }
-        else if (s == "-i" && more) { for (auto& k : key_lines(v[++i])) ids.push_back(k); } else if (s == "-p") pass = true; else a.push_back(s); }
+        else if (s == "-i" && more) { for (auto& k : key_lines(v[++i])) ids.push_back(k); } else if (s == "-p") pass = true; else if (s == "-classic") classic = true; else a.push_back(s); }
     auto now = [] { return std::chrono::steady_clock::now(); }; auto sec = [](auto d) { return std::chrono::duration<double>(d).count(); };
 #ifdef EFEX_AGE
-    auto seal = [&](const Bytes& y) { if (rec.empty() && !pass) return y; std::vector<Bytes> to; for (auto& r : rec) to.push_back(age::parse_recipient(r));
+    auto seal = [&](const Bytes& y) { if (rec.empty() && !pass) return y; std::vector<age::Recipient> to; for (auto& r : rec) to.push_back(age::parse_recipient(r));
         std::string p; if (pass) { if (!rec.empty()) throw Error("use -p or -r, not both"); p = ask_passphrase("Parola: "); if (!getenv("EFEX_PASSPHRASE") && ask_passphrase("Parola (tekrar): ") != p) throw Error("passphrases differ"); }
         return age::encrypt(y, to, pass ? &p : nullptr); };
     auto unseal = [&](const Bytes& y) { if (!age::is_age(y)) return y; std::vector<age::X25519> k; for (auto& s : ids) k.push_back(age::parse_identity(s)); std::string p; if (pass) p = ask_passphrase("Parola: ");
         if (k.empty() && !pass) throw Error("encrypted file: give -i identity.txt or -p"); return age::decrypt(y, k, pass ? &p : nullptr); };
-    if (cmd == "keygen" && a.size() == 1) { auto k = age::keygen(); std::string pub = age::public_string(k.pub);
-        Bytes t; std::string s = "# efex/age X25519 identity\n# public key: " + pub + "\n" + age::secret_string(k.sec) + "\n"; t.assign(s.begin(), s.end()); save(a[0], t, force);
+    if (cmd == "keygen" && a.size() == 1) { auto k = age::keygen(!classic); std::string pub = age::public_string(k);
+        Bytes t; std::string s = std::string("# efex/age ") + (classic ? "X25519" : "post-quantum (ML-KEM-768 + X25519)") + " identity\n# public key: " + pub + "\n" + age::secret_string(k) + "\n"; t.assign(s.begin(), s.end()); save(a[0], t, force);
         std::error_code ec; fs::permissions(a[0], fs::perms::owner_read | fs::perms::owner_write, ec); std::cout << pub << "\n"; return 0; }
     if (cmd == "ae" && a.size() == 2) { save(a[1], seal(load(a[0])), force); return 0; }   // plain age encrypt / decrypt, for interop tests
     if (cmd == "ad" && a.size() == 2) { Bytes y = load(a[0]); if (!age::is_age(y)) throw Error("not an age file"); save(a[1], unseal(y), force); return 0; }
