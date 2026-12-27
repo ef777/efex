@@ -21,10 +21,11 @@ static Bytes load(const std::string& p) { std::ifstream f(p, std::ios::binary); 
 static void save(const std::string& p, const Bytes& b, bool force) { // publish only complete files
     if (fs::exists(p) && !force) throw Error("output exists (use -f): " + p); std::string t = p + ".efextmp"; { std::ofstream f(t, std::ios::binary); f.write((const char*)b.data(), std::streamsize(b.size())); f.close(); if (!f) { fs::remove(t); throw Error("write failed"); } } fs::rename(t, p); }
 static int usage() { std::cerr <<
-    "efex c [-fast|-mid|-full|-solid|-nodedup|-rev1|-exact] [-m model.efx] [-j N] [-f] [-r age1...] [-R recipients.txt] [-p] in out\n"
-    "efex d [-m model.efx] [-j N] [-f] [-i identity.txt] [-p] in out\n"
+    "efex c [-fast|-mid|-full|-solid|-nodedup|-rev1|-exact] [-m model.efx] [-s store] [-j N] [-f] [-r age1...] [-R recipients.txt] [-p] in out\n"
+    "efex d [-m model.efx] [-s store] [-j N] [-f] [-i identity.txt] [-p] in out\n"
     "efex keygen [-classic] identity.txt  (post-quantum ML-KEM-768 + X25519 key, or X25519 with -classic; prints the public key)\n"
     "efex t file... | efex l file | efex b file...\n"
+    "efex s store files...   (add documents to a shared store)\n"
     "efex mc [-m model.efx] [-k K] lines.txt out.efm | efex mx [-m model.efx] in.efm lines.txt\n"
     "  each line is a message; -k K: both ends learn every K messages (adaptive, records name their epoch)\n"
     "-mid: six-context model, about twice as fast. -solid: one CMX part up to 16 MiB (default 1 MiB parts decode in parallel).\n"
@@ -44,10 +45,11 @@ static std::vector<std::string> key_lines(const std::string& p) { std::vector<st
     while (std::getline(f, t)) { while (!t.empty() && (t.back() == '\r' || t.back() == ' ')) t.pop_back(); if (!t.empty() && t[0] != '#') o.push_back(t); } return o; }
 
 int main(int c, char** v) { try {
-    if (c < 3) return usage(); std::string cmd = v[1]; Options o; Limits L; bool force = false, pass = false, classic = false; size_t kk = 0; Bytes prior; std::vector<std::string> a, rec, ids;
+    if (c < 3) return usage(); std::string cmd = v[1]; Options o; Limits L; bool force = false, pass = false, classic = false; size_t kk = 0; Bytes prior; std::vector<std::string> a, rec, ids; std::unique_ptr<Store> store;
     for (int i = 2; i < c; i++) { std::string s = v[i]; const bool more = i + 1 < c;
         if (s == "-fast") o.archive = false; else if (s == "-mid") o.mid = true; else if (s == "-solid") o.part = PART2; else if (s == "-nodedup") o.dedup = false; else if (s == "-part" && more) o.part = size_t(std::clamp(atoi(v[++i]), 64, 16384)) * 1024 / GRID * GRID; else if (s == "-full") o.full = true; else if (s == "-rev1") o.rev = 1, o.exact = true; else if (s == "-exact") o.exact = true; else if (s == "-f") force = true;
         else if (s == "-m" && more) { prior = unpack_model(load(v[++i])); if (prior.empty() || prior.size() > PRIOR_MAX) throw Error("model size"); o.prior = L.prior = &prior; }
+        else if (s == "-s" && more) { store = std::make_unique<Store>(v[++i]); o.store = L.store = store.get(); }
         else if (s == "-j" && more) o.threads = L.threads = unsigned(std::max(1, atoi(v[++i])));
         else if (s == "-r" && more) rec.push_back(v[++i]); else if (s == "-R" && more) { for (auto& k : key_lines(v[++i])) rec.push_back(k); }
         else if (s == "-i" && more) { for (auto& k : key_lines(v[++i])) ids.push_back(k); } else if (s == "-p") pass = true; else if (s == "-classic") classic = true; else if (s == "-k" && more) kk = size_t(std::clamp(atoi(v[++i]), 1, 1000000)); else a.push_back(s); }
@@ -67,9 +69,12 @@ int main(int c, char** v) { try {
     if (!rec.empty() || pass || !ids.empty()) throw Error("this build has no encryption (build with libsodium)");
     auto seal = [](const Bytes& y) { return y; }; auto unseal = [](const Bytes& y) { if (y.size() > 21 && !memcmp(y.data(), "age-encryption.org/v1", 21)) throw Error("encrypted file: this build has no encryption"); return y; };
 #endif
+    // -s folder: the shared store (codec 13). c and d add the plain file to it afterwards, so both stores grow alike.
+    if (cmd == "s" && a.size() >= 1) { Store st(a[0]); size_t added = 0; for (size_t i = 1; i < a.size(); i++) added += st.add(load(a[i])); std::cout << added << " added, " << st.docs.size() << " documents in " << a[0] << "\n"; return 0; }
     if (cmd == "c" && a.size() == 2) { Bytes x = load(a[0]); Report r; Bytes y = pack(x, o, &r); if (unpack(y.data(), y.size(), L) != x) throw Error("self check failed"); Bytes z = seal(y); save(a[1], z, force);
+        if (store) store->add(x);
         std::cout << x.size() << " -> " << z.size() << " kind " << r.kind << " codecs " << r.codecs << (z.size() != y.size() ? " (age)" : "") << "\n"; return 0; }
-    if (cmd == "d" && a.size() == 2) { Bytes y = unseal(load(a[0])); save(a[1], unpack(y.data(), y.size(), L), force); return 0; }
+    if (cmd == "d" && a.size() == 2) { Bytes y = unseal(load(a[0])); Bytes x = unpack(y.data(), y.size(), L); save(a[1], x, force); if (store) store->add(x); return 0; }
     if (cmd == "t") { for (auto& f : a) { Bytes y = unseal(load(f)); std::cout << f << " OK " << unpack(y.data(), y.size(), L).size() << "\n"; } return 0; }
     if (cmd == "l" && a.size() == 1) { Bytes y = unseal(load(a[0])); Parsed p = parse(y.data(), y.size(), L); std::cout << "rev " << p.rev << " kind " << p.kind << " raw " << p.raw << "\n"; for (auto& r : p.rows) std::cout << r.off << " " << r.poff << " codec " << int(r.codec) << "\n"; return 0; }
     if ((cmd == "mc" || cmd == "mx") && a.size() == 2) { // message mode: every line is one record

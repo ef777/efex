@@ -4,7 +4,7 @@
 
 EFEX, kayıpsız bir sıkıştırıcıdır. Çekirdeği bağlam karıştırmaya (context mixing) dayanır. Yalnız tamsayı kullanır, C++20 ile yazıldı ve CPU'da çalışır. Türkçe metinler, Markdown belgeleri, log ve CSV gibi kayıt verileri için tasarlandı. Hedefi en küçük çıktıdır; hız ikinci plandadır.
 
-> **Durum: araştırma prototipi (sürüm 3.2).** Sıkıştırma oranında ölçtüğümüz bütün rakiplerin önünde. Küçük Markdown ve Türkçe belgelerde fark büyük (%9–10), büyük dosyalarda güçlü bağlam karıştırıcılara karşı küçük (%2–3). Hızda çok geride: açma yaklaşık 0,5 MB/sn (`-mid` ile yaklaşık 1 MB/sn), zstd'de yüzlerce MB/sn. Şifreleme standart **age v1** biçimindedir ve resmî age 1.4 ile iki yönde uyumludur. Dosya biçimi değişebilir.
+> **Durum: araştırma prototipi (sürüm 3.3).** Sıkıştırma oranında ölçtüğümüz bütün rakiplerin önünde. Küçük Markdown ve Türkçe belgelerde fark büyük (%9–10), büyük dosyalarda güçlü bağlam karıştırıcılara karşı küçük (%2–3). Hızda çok geride: açma yaklaşık 0,5 MB/sn (`-mid` ile yaklaşık 1 MB/sn), zstd'de yüzlerce MB/sn. Şifreleme standart **age v1** biçimindedir ve resmî age 1.4 ile iki yönde uyumludur. Dosya biçimi değişebilir.
 
 ## Sonuçlar
 
@@ -41,6 +41,16 @@ Kurulu bir Türkçe modelle (`-m`), kısa belge ve mesajlarda kazanç büyüyor.
 - **Büyük harf dönüşümü (3.3):** metin parçalarında kelime başındaki büyük harf `0x01` + küçük harf, büyük harf dizisi `0x02` + küçük harfler olur (ASCII, Latin-1, Ğ, Ş; İ/ı dile bağlı olduğu için dokunulmaz). Böylece "Ev" ile "ev" aynı bağlamları paylaşır. Dönüşüm tam tersinirdir; çözücü uzunluğu ayrıca okumadan, çıktı özgün boya ulaşınca durur. Kodlayıcı her metin parçasını iki yolla dener (64 KiB üstünde üç örnekle) ve küçük olanı seçer; ayrılmış veride −%0,3.
 - **Planlayıcı:** dosyayı 64 KiB sınırlarında parçalar. Her parça için ham, zstd, D1/D2 sayı dönüşümü ve CMX arasından en küçüğünü seçer. Sonuç asla `zstd + 32 bayt`tan büyük olmaz.
 - **Kurulu model (kodek 11; eski dosyalarda 8):** Türkçe metinle önceden eğitilmiş CMX. Dosya, modelin CRC'sini taşır. Model eksikse açmayı reddeder. Kodek 11 yoğun tabloyu ve metinde Markdown satır bağlamını kullanır; ayrılmış belgelerde kodek 8'e göre −%0,8.
+- **Ortak depo (`-s klasör`, kodek 13, 3.3, deneysel): getirmeyle güçlendirilmiş sıkıştırma.** İki taraf, aralarında geçen belgeleri bir klasörde tutar; her belge 64 bitlik içerik adıyla saklanır (`<16 hex>.doc`). Kodlayıcı depoda kelime çiftleri en çok örtüşen en fazla 5 belgeyi (toplam 1 MiB) bulur, B2 modelini onlarla ısıtır (en benzeri en son) ve dosyayı öyle kodlar; dosyaya yalnız belge adları yazılır (belge başına 8 bayt). `c` ve `d`, işlenen dosyayı depoya ekler; böylece iki depo aynı büyür ve EFEX kullanıldıkça iyileşir. Belgeler adla çağrıldığı için iki deponun aynı sırayla dolması gerekmez. Eksik belge varsa açma, eksik belgenin adını söyleyerek reddedilir. Yardımı olmayan referansta planlayıcı kodek 12'de kalır. Şimdilik yalnız 256 KiB'a kadar olan dosyalarda çalışır.
+
+  Ayrılmış veride, karışık sırayla ve boş depodan başlayarak, her dosya ayrı bir depoyla açılıp doğrulandı:
+
+  | Küme | Depo yok | Ortak depo |
+  |---|---:|---:|
+  | 170 Türkçe belge | 411.517 | **372.401** (−%9,5) |
+  | 139 Markdown dosyası | 759.393 | **575.338** (−%24,2)¹ |
+
+  ¹ Bu ölçüm, referans seçiminde en az %2 kelime çifti örtüşmesi isteyen önceki eşikle yapıldı. Şimdiki eşik bunu "en az bir ortak çift"e indirdi; Markdown'da yeni eşikle tam ölçüm yapılmadı. Araştırma aracında (`research/ragc.cpp`) aynı hafızayı kullanan zstd‑19, belgede 465.305, Markdown'da 730.612 bayt verdi; EFEX ondan yaklaşık %20–25 küçük kalıyor. Bu fikrin parçaları (belgeler arası ortak sözlük, belgeye göre sözlük seçimi) daha önce de var; burada yeni olan, bağlam karıştırmalı bir kodlayıcının otomatik getirilen belgelerle ısıtılması.
 - **Mesaj kipi (`efex mc` / `efex mx`):** her satır bir mesajdır. Model dosyası verilmezse gömülü metin kullanılır.
   - *Sabit kip* (varsayılan): her mesaj aynı değişmez modelden başlar. Bir mesajın kaybolması ya da sıranın değişmesi diğerlerini bozmaz.
   - *Uyarlamalı kip* (`-k K`): iki uç her K mesajda bir, ikisinin de elindeki mesajları aynı sırayla öğrenir. Kütüphanede bu `Channel::learn` çağrısıdır ve alıcının onayladığı mesajlarla yapılır; kaybolan mesaj hiç öğrenilmez, bu yüzden iki model aynı kalır. Her kayıt dönemini, öğrenilen mesajların CRC zincirinden türeyen bir etiketle taşır; başka döneme ait kayıt reddedilir. Öğrenme 1 MiB'de durur.
@@ -85,6 +95,8 @@ build_windows.bat           # Windows, MSVC 2019 Build Tools; önce bash build.s
 efex c girdi.md cikti.efx                    # sıkıştır; kaydetmeden önce geri açıp denetler
 efex d cikti.efx geri.md                     # aç
 efex c -m model.efx girdi.txt cikti.efx      # kurulu modelle; açarken de aynı -m gerekir
+efex c -s depo girdi.md cikti.efx            # ortak depoyla; açan taraf: efex d -s depo cikti.efx geri.md
+efex s depo eski/*.md                        # depoyu iki tarafta aynı belgelerle doldur
 efex c -fast ...                             # yalnız zstd ve D1/D2; hızlı açılır
 efex c -mid ...                              # 6 bağlamlı model, yaklaşık 2 kat hızlı
 efex c -solid ...                            # tek parça: en küçük çıktı, paralel açma yok
@@ -123,7 +135,7 @@ bash tests/age_interop.sh                                           # resmî age
 
 EFEX is a lossless compressor built on integer-only context mixing. It is written in C++20 and runs on the CPU. It is tuned for Turkish text, Markdown documents and record-like data such as logs and CSV. It aims for the smallest output and accepts low speed to get there.
 
-> **Status: research prototype (version 3.2).** On compression ratio it is ahead of every compressor we measured. The lead is large on small Markdown and Turkish documents (9–10%) and small on large files against strong context-mixing tools (2–3%). It is much slower: about 0.5 MB/s to decompress (about 1 MB/s with `-mid`), against hundreds of MB/s for zstd. Encryption uses the standard **age v1** format and works both ways with the reference age 1.4. The file format may change.
+> **Status: research prototype (version 3.3).** On compression ratio it is ahead of every compressor we measured. The lead is large on small Markdown and Turkish documents (9–10%) and small on large files against strong context-mixing tools (2–3%). It is much slower: about 0.5 MB/s to decompress (about 1 MB/s with `-mid`), against hundreds of MB/s for zstd. Encryption uses the standard **age v1** format and works both ways with the reference age 1.4. The file format may change.
 
 ## Results
 
@@ -160,6 +172,16 @@ With an installed Turkish model (`-m`), the gain grows on short documents and me
 - **Capital transform (3.3):** in text parts a capital at the start of a word becomes `0x01` + its lower case, and a run of capitals becomes `0x02` + the lower-case run (ASCII, Latin-1, Ğ, Ş; İ/ı are left alone since their pairs depend on the language). "Ev" and "ev" then share contexts. The transform is exactly reversible; the decoder needs no length field and stops when the output reaches the original size. The encoder tries each text part both ways (above 64 KiB on three samples) and keeps the smaller: −0.3% on held-out data.
 - **Planner:** cuts the file at 64 KiB boundaries and picks the smallest of raw, zstd, D1/D2 numeric delta and CMX for each part. The output is never larger than `zstd + 32 bytes`.
 - **Installed model (codec 11; 8 in older files):** CMX pre-trained on Turkish text. The file carries the model's CRC and is refused if the model is missing. Codec 11 uses the dense table and, on text, the Markdown line context: −0.8% against codec 8 on the held-out documents.
+- **Shared store (`-s folder`, codec 13, 3.3, experimental): retrieval-augmented compression.** Both ends keep the documents they exchanged in a folder, each under a 64-bit content id (`<16 hex>.doc`). The encoder retrieves up to 5 stored documents (1 MiB in all) whose word pairs cover the file best, warms the B2 model on them (most similar last) and codes the file; only the document ids go into the file (8 bytes each). `c` and `d` add the processed file to the store, so both stores grow alike and EFEX improves with use. Documents are named by content, so the two stores need not grow in the same order. If a document is missing, decoding is refused with its id. When references do not help, the planner keeps codec 12. For now it applies to files up to 256 KiB.
+
+  On held-out data, in shuffled order and starting from an empty store, with every file decoded and checked against a separate store:
+
+  | Set | No store | Shared store |
+  |---|---:|---:|
+  | 170 Turkish documents | 411,517 | **372,401** (−9.5%) |
+  | 139 Markdown files | 759,393 | **575,338** (−24.2%)¹ |
+
+  ¹ Measured with the earlier rule that a reference must share at least 2% of the word pairs. The current rule asks for one shared pair; Markdown was not measured again in full with it. In the research tool (`research/ragc.cpp`), zstd‑19 with the same memory gave 465,305 bytes on documents and 730,612 on Markdown; EFEX stays about 20–25% smaller. Parts of this idea (shared dictionaries across documents, choosing a dictionary per document) existed before; what is new here is warming a context-mixing coder on automatically retrieved documents.
 - **Message mode (`efex mc` / `efex mx`):** every line is one message. Without a model file the built-in text is used.
   - *Fixed* (default): every message starts from the same immutable model, so losing or reordering a message never breaks the others.
   - *Adaptive* (`-k K`): every K messages both ends learn the messages they both hold, in the same order. In the library this is `Channel::learn`, called with the messages the receiver acknowledged; a lost message is never learnt, so the two models stay identical. Each record names its epoch by a tag of the CRC chain over the learnt messages, and records of another epoch are refused. Learning stops at 1 MiB.
@@ -204,6 +226,8 @@ build_windows.bat           # Windows, MSVC 2019 Build Tools; run bash build.sh 
 efex c in.md out.efx                    # compress; decodes again and checks before saving
 efex d out.efx back.md                  # decompress
 efex c -m model.efx in.txt out.efx      # with an installed model; decoding needs the same -m
+efex c -s store in.md out.efx           # with a shared store; the other end: efex d -s store out.efx back.md
+efex s store old/*.md                   # fill the store with the same documents on both ends
 efex c -fast ...                        # zstd and D1/D2 only; fast to decode
 efex c -mid ...                         # six-context model, about twice as fast
 efex c -solid ...                       # one part: smallest output, no parallel decoding

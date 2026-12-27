@@ -23,8 +23,9 @@ inline u32 crc32(const u8* p, size_t n) { static const auto t = [] { std::vector
         c = T[7 * 256 + (a & 255)] ^ T[6 * 256 + (a >> 8 & 255)] ^ T[5 * 256 + (a >> 16 & 255)] ^ T[4 * 256 + (a >> 24)] ^ T[3 * 256 + (b & 255)] ^ T[2 * 256 + (b >> 8 & 255)] ^ T[256 + (b >> 16 & 255)] ^ T[b >> 24]; }
     for (; i < n; i++) c = T[(c ^ p[i]) & 255] ^ (c >> 8); return ~c; }
 inline u32 crc32(const Bytes& b) { return crc32(b.data(), b.size()); }
-struct Limits { u64 max_output = u64(1) << 30; u64 max_index = 1 << 20; u64 max_window = 8 << 20; unsigned threads = 4; const Bytes* prior = nullptr; };
-enum Codec : u8 { RAW, ZSTD, D1Z, D2Z, CM7, CMX, D1X, D2X, CMXP, CMXF, CMXB, CMXQ, CMXB2, NCODEC };
+struct Store;
+struct Limits { u64 max_output = u64(1) << 30; u64 max_index = 1 << 20; u64 max_window = 8 << 20; unsigned threads = 4; const Bytes* prior = nullptr; const Store* store = nullptr; };
+enum Codec : u8 { RAW, ZSTD, D1Z, D2Z, CM7, CMX, D1X, D2X, CMXP, CMXF, CMXB, CMXQ, CMXB2, CMXR, NCODEC };
 constexpr size_t GRID = 65536, PART1 = size_t(1) << 20, PART2 = size_t(1) << 24;
 
 inline Bytes zc(const Bytes& x, int level = 19) { Bytes y(ZSTD_compressBound(x.size())); size_t n = ZSTD_compress(y.data(), y.size(), x.data(), x.size(), level); if (ZSTD_isError(n)) throw Error("zstd encode"); y.resize(n); return y; }
@@ -137,6 +138,51 @@ inline Bytes b1_decode(const u8* d, size_t len, size_t n, int pv = 1) { if (len 
     if (r == 1 || r > 1024) throw Error("cmxb: record length"); const u32 fl = f >> 11, g = fl & ~24u;
     if ((pv == 2 ? fl != 9 && fl != 25 : g != 1 && !(g == 3 && b1_table_flag(n))) || (fl & 16 && (r || !(fl & 8)))) throw Error("cmxb: flags");
     auto m = b1_model(n, r, fl, pv); return fl & 16 ? decode_cap(*m, d + 2, len - 2, n) : decode_with(*m, d + 2, len - 2, n); }
+// ---------- shared store and codec 13 (since 3.3): retrieval-augmented coding ----------
+// A store is a folder that both ends keep with the same documents, each in <id>.doc where id is a 64-bit content id
+// (16 hex digits). To code a part, the encoder retrieves up to REF_K stored documents whose word pairs cover the part best,
+// names them in the payload, starts from the B2 model, trains it on them (least similar first) and codes the part. The
+// decoder needs the same documents: a missing one is reported by id. A file whose name does not match its content is
+// ignored. Documents are matched by content, so the order in which the two stores grew does not matter.
+constexpr size_t REF_K = 5, REF_CAP = size_t(1) << 20, REF_DOC_MAX = size_t(4) << 20;
+struct StoreDoc { u64 id; Bytes x; std::vector<u64> pairs; };
+struct Store { std::string dir; std::vector<StoreDoc> docs;
+    static u64 id_of(const Bytes& x) { return state_hash(x.data(), x.size()) ^ (u64(x.size()) * 0x9E3779B97F4A7C15ull); }
+    static std::vector<u64> pairs_of(const Bytes& x) { std::vector<u64> s; u64 prev = 0, cur = 1469598103934665603ull; bool in = false;
+        auto end = [&] { if (in) { s.push_back(prev * 31 + cur); prev = cur; cur = 1469598103934665603ull; in = false; } };
+        for (u8 c : x) { const bool w = (c >= '0' && c <= '9') || ((c | 32) >= 'a' && (c | 32) <= 'z') || c >= 0x80; if (w) { cur = (cur ^ c) * 1099511628211ull; in = true; } else end(); }
+        end(); std::sort(s.begin(), s.end()); s.erase(std::unique(s.begin(), s.end()), s.end()); return s; }
+    static std::string name(u64 id) { char b[24]; snprintf(b, sizeof b, "%016llx.doc", static_cast<unsigned long long>(id)); return b; }
+    explicit Store(std::string d) : dir(std::move(d)) { std::error_code ec; std::filesystem::create_directories(dir, ec);
+        for (auto& e : std::filesystem::directory_iterator(dir, ec)) { const std::string f = e.path().filename().string(); if (f.size() != 20 || f.substr(16) != ".doc") continue;
+            const u64 sz = e.file_size(ec); if (ec || sz > REF_DOC_MAX) continue; FILE* q = fopen(e.path().string().c_str(), "rb"); if (!q) continue;
+            Bytes x(static_cast<size_t>(sz)); const bool rd = fread(x.data(), 1, x.size(), q) == x.size(); fclose(q); if (!rd || name(id_of(x)) != f) continue;
+            docs.push_back({id_of(x), std::move(x), {}}); docs.back().pairs = pairs_of(docs.back().x); }
+        std::sort(docs.begin(), docs.end(), [](const StoreDoc& a, const StoreDoc& b) { return a.id < b.id; }); }
+    const Bytes* get(u64 id) const { auto it = std::lower_bound(docs.begin(), docs.end(), id, [](const StoreDoc& a, u64 v) { return a.id < v; }); return it != docs.end() && it->id == id ? &it->x : nullptr; }
+    bool add(const Bytes& x) { if (x.empty() || x.size() > REF_DOC_MAX) return false; const u64 id = id_of(x); if (get(id)) return false;
+        const std::string p = dir + "/" + name(id), t = p + "." + std::to_string(std::random_device{}()) + ".tmp"; FILE* q = fopen(t.c_str(), "wb"); if (!q) throw Error("store: cannot write " + dir);
+        bool ok = fwrite(x.data(), 1, x.size(), q) == x.size(); ok = fclose(q) == 0 && ok; std::error_code ec; if (ok) std::filesystem::rename(t, p, ec); if (!ok || ec) { std::filesystem::remove(t, ec); throw Error("store: cannot write " + dir); }
+        StoreDoc d{id, x, pairs_of(x)}; docs.insert(std::upper_bound(docs.begin(), docs.end(), id, [](u64 v, const StoreDoc& a) { return v < a.id; }), std::move(d)); return true; }
+    // best covering documents first; ties go to the smaller document, then the smaller id, so the choice is deterministic
+    std::vector<const StoreDoc*> pick(const Bytes& x) const { const std::vector<u64> p = pairs_of(x); if (p.empty()) return {};
+        std::vector<std::pair<size_t, const StoreDoc*>> sc; for (auto& d : docs) { size_t h = 0; auto a = p.begin(); auto b = d.pairs.begin();
+            while (a != p.end() && b != d.pairs.end()) { if (*a < *b) ++a; else if (*b < *a) ++b; else { h++; ++a; ++b; } } if (h) sc.push_back({h, &d}); }  // even a weak match helps: same language; the planner keeps codec 12 when it does not
+        std::sort(sc.begin(), sc.end(), [](auto& a, auto& b) { return a.first != b.first ? a.first > b.first : a.second->x.size() != b.second->x.size() ? a.second->x.size() < b.second->x.size() : a.second->id < b.second->id; });
+        std::vector<const StoreDoc*> o; size_t tot = 0; for (auto& [h, d] : sc) { if (o.size() == REF_K) break; if (tot + d->x.size() > REF_CAP) continue; o.push_back(d); tot += d->x.size(); } return o; } };
+// Codec 13 payload: u8 k (1..REF_K) | k ids, u64le, most similar first | u16le flags << 11 (9, or 25 with the capital transform) | range coded bytes.
+inline std::unique_ptr<Model> ref_model(const std::vector<const Bytes*>& refs, size_t n, u32 fl) { auto m = b1_model(n, 0, fl, 2); size_t extra = 16; for (auto* r : refs) extra += (fl & 16 ? 2 : 1) * r->size() + 8;
+    m->hist.resize(m->hist.size() + extra); for (size_t i = refs.size(); i-- > 0;) { if (fl & 16) { const Bytes t = cap_forward(refs[i]->data(), refs[i]->size()); model_train(*m, t.data(), t.size()); } else model_train(*m, refs[i]->data(), refs[i]->size()); }
+    return m; }
+inline Bytes ref_encode(const Bytes& x, const std::vector<const StoreDoc*>& rd, u32 cap) { std::vector<const Bytes*> refs; Bytes o{u8(rd.size())};
+    for (auto* d : rd) { refs.push_back(&d->x); for (int k = 0; k < 8; k++) o.push_back(u8(d->id >> (8 * k))); }
+    const u32 fl = 9 | cap; o.push_back(u8(fl << 11)); o.push_back(u8((fl << 11) >> 8)); auto m = ref_model(refs, x.size(), fl);
+    Bytes y = cap ? [&] { const Bytes t = cap_forward(x.data(), x.size()); return encode_with(*m, t.data(), t.size()); }() : encode_with(*m, x.data(), x.size()); o.insert(o.end(), y.begin(), y.end()); return o; }
+inline Bytes ref_decode(const Store* st, const u8* d, size_t len, size_t n) { if (len < 1 || n > BMAX) throw Error("store: size"); const size_t k = d[0]; if (!k || k > REF_K || len < 3 + 8 * k) throw Error("store: references");
+    std::vector<const Bytes*> refs; for (size_t i = 0; i < k; i++) { u64 id = 0; for (int b = 7; b >= 0; b--) id = id << 8 | d[1 + 8 * i + size_t(b)];
+        const Bytes* r = st ? st->get(id) : nullptr; if (!r) { char m[96]; snprintf(m, sizeof m, "store: this file needs document %016llx (-s folder)", static_cast<unsigned long long>(id)); throw Error(m); } refs.push_back(r); }
+    const u32 f = u32(d[1 + 8 * k] | d[2 + 8 * k] << 8), fl = f >> 11; if ((f & 2047) || (fl != 9 && fl != 25)) throw Error("store: flags");
+    auto m = ref_model(refs, n, fl); return fl & 16 ? decode_cap(*m, d + 3 + 8 * k, len - 3 - 8 * k, n) : decode_with(*m, d + 3 + 8 * k, len - 3 - 8 * k, n); }
 inline Bytes encode_part(Codec c, const Bytes& x) { switch (c) {
     case RAW: return x; case ZSTD: return zc(x); case D1Z: return zc(num_forward(x, 1)); case D2Z: return zc(num_forward(x, 2));
     case CM7: return cm7<true>(x.data(), x.size(), x.size()); case CMX: return cmx_encode(x); case CMXF: return cmx_encode<ModelFast>(x); case CMXB: return b1_encode(x); case CMXB2: return b1_encode(x, 2);
@@ -146,7 +192,7 @@ inline Bytes decode_part(u8 c, const u8* d, size_t len, size_t n, const Limits& 
     case ZSTD: return zd(d, len, n, L, true); case D1Z: case D2Z: return num_inverse(zd(d, len, mid, L, false), c - 1, n);
     case CM7: return cm7<false>(d, len, n); case CMX: return cmx_decode(d, len, n); case CMXF: return cmx_decode<ModelFast>(d, len, n);
     case D1X: case D2X: { if (len < 4) throw Error("dx: short"); u64 t = u64(d[0]) | u64(d[1]) << 8 | u64(d[2]) << 16 | u64(d[3]) << 24; if (t > mid) throw Error("dx: length"); return num_inverse(cmx_decode(d + 4, len - 4, size_t(t)), c == D1X ? 1 : 2, n); }
-    case CMXP: return prior_decode(L.prior, d, len, n); case CMXQ: return prior_decode2(L.prior, d, len, n); case CMXB: return b1_decode(d, len, n); case CMXB2: return b1_decode(d, len, n, 2);
+    case CMXP: return prior_decode(L.prior, d, len, n); case CMXQ: return prior_decode2(L.prior, d, len, n); case CMXB: return b1_decode(d, len, n); case CMXB2: return b1_decode(d, len, n, 2); case CMXR: return ref_decode(L.store, d, len, n);
     default: throw Error("unknown codec"); } }
 
 inline void put(Bytes& o, u64 v, int n) { for (int i = 0; i < n; i++) o.push_back(u8(v >> (8 * i))); }
@@ -217,7 +263,7 @@ inline Bytes unpack(const u8* p, size_t n, const Limits& L) { Parsed f = parse(p
     else { std::vector<Bytes> o(f.rows.size()); parallel(o.size(), L.threads, [&](size_t i) { o[i] = unpack_part(f, i, L); }); x.reserve(size_t(f.raw)); for (auto& b : o) x.insert(x.end(), b.begin(), b.end()); }
     if (x.size() != f.raw || crc32(x) != f.crc) throw Error("file: length or crc"); return x; }
 
-struct Options { int rev = 2; bool archive = true; bool full = false; bool exact = false; bool mid = false; unsigned threads = 4; const Bytes* prior = nullptr; size_t part = PART1; bool dedup = true; };
+struct Options { int rev = 2; bool archive = true; bool full = false; bool exact = false; bool mid = false; unsigned threads = 4; const Bytes* prior = nullptr; size_t part = PART1; bool dedup = true; const Store* store = nullptr; };
 struct Report { int kind = 0; size_t parts = 0; std::string codecs; size_t tried = 0; };
 struct Cand { Codec c; Bytes y; };
 // Selector: zstd-1 probes on the plain and delta streams decide which CMX candidates are worth running.
@@ -228,12 +274,14 @@ inline Cand best_part(const Bytes& x, const Options& o, std::atomic<size_t>& tri
     if (o.mid) { offer(CMXF); return b; }  // balanced profile: the six-context model only
     const bool primed = o.prior && x.size() <= PART1;
     auto offer_prior = [&] { if (!primed) return; tried++; Bytes y = prior_encode2(*o.prior, x); if (y.size() < b.y.size()) b = {CMXQ, std::move(y)}; };
-    if (o.full) { for (Codec c : {CMX, D1X, D2X}) offer(c); if (x.size() <= BMAX) offer(CMXB2); offer_prior(); return b; }
+    auto offer_ref = [&] { if (!o.store || x.size() > BMAX) return; const auto rd = o.store->pick(x); if (rd.empty()) return;
+        for (u32 cap : {0u, 16u}) { if (cap && !looks_text(x.data(), x.size())) break; tried++; Bytes y = ref_encode(x, rd, cap); if (y.size() < b.y.size()) b = {CMXR, std::move(y)}; } };
+    if (o.full) { for (Codec c : {CMX, D1X, D2X}) offer(c); if (x.size() <= BMAX) offer(CMXB2); offer_prior(); offer_ref(); return b; }
     size_t z = zc(x, 3).size(), d1 = zc(num_forward(x, 1), 3).size(), d2 = zc(num_forward(x, 2), 3).size(), d = std::min(d1, d2);
     if (z * 100 > x.size() * 99 && d * 100 > x.size() * 99) { // near incompressible: try a 64 KiB CMX probe first
         Bytes s(x.begin(), x.begin() + std::min(x.size(), GRID)); if (cmx_encode(s).size() * 1000 > s.size() * 995) return b; }
     offer(CMX); if (x.size() <= BMAX) offer(CMXB2); if (d * 100 < z * 97) offer(d1 <= d2 ? D1X : D2X); // zstd probes mispredict CMX on delta data, so CMX always runs
-    if (b.c != RAW) offer_prior();
+    if (b.c != RAW) { offer_prior(); offer_ref(); }
     return b; }
 
 inline Bytes pack(const Bytes& x, const Options& o = {}, Report* rep = nullptr) {

@@ -76,6 +76,21 @@ int main(int c, char** v) {
           for (u8 bad : {u8(1), u8(3), u8(11), u8(17)}) { Bytes z = y; z[1] = u8((z[1] & 7) | bad << 3); CHECK(rejects([&] { b1_decode(z.data(), z.size(), txt.size(), 2); })); }
           CHECK(rejects([&] { if (b1_decode(y.data(), y.size(), txt.size(), 1) != txt) throw std::runtime_error("other prior"); })); }
       Bytes e = b1_encode(txt, 2); CHECK(b1_decode(e.data(), e.size(), txt.size(), 2) == txt); }
+    // shared store (codec 13): a file coded against stored documents decodes only with a store holding them; another store
+    // that grew in a different order decodes it too; a missing or renamed document is refused; payload damage is refused
+    { const std::string dir = (std::filesystem::temp_directory_path() / ("efex_store_" + std::to_string(std::random_device{}()))).string();
+      Bytes d1 = B("Ankara Türkiye'nin başkentidir. Şehir İç Anadolu bölgesinde yer alır ve nüfusu her yıl artmaktadır.\n"), d2 = B("İstanbul boğazı iki kıtayı ayırır. Şehir tarih boyunca pek çok imparatorluğa başkentlik yapmıştır.\n");
+      for (int i = 0; i < 4; i++) { d1.insert(d1.end(), d1.begin(), d1.end()); d2.insert(d2.end(), d2.begin(), d2.end()); }
+      Bytes x = d1; x.insert(x.end(), d2.begin(), d2.begin() + 300);
+      { Store A(dir + "/a"); CHECK(A.add(d1) && A.add(d2) && !A.add(d1)); Options o; o.store = &A; Bytes y = pack(x, o); Parsed p = parse(y.data(), y.size(), {});
+        CHECK(p.rows.size() == 1 && p.rows[0].codec == CMXR); Bytes plain = pack(x); CHECK(y.size() < plain.size());
+        Limits L; CHECK(rejects([&] { unpack(y.data(), y.size(), L); }));
+        Store Bs(dir + "/b"); Bs.add(d2); Bs.add(d1); L.store = &Bs; CHECK(unpack(y.data(), y.size(), L) == x);
+        Store C(dir + "/c"); C.add(d1); L.store = &C; CHECK(rejects([&] { unpack(y.data(), y.size(), L); }));
+        for (int t = 0; t < 40; t++) { Bytes z = y; z[z.size() - p.len + rnd(std::min<size_t>(p.len, 48))] ^= u8(1 + rnd(255)); L.store = &Bs; CHECK(rejects([&] { if (unpack(z.data(), z.size(), L) != x) throw std::runtime_error("changed"); })); } }
+      { std::error_code ec; const auto f = std::filesystem::path(dir + "/b") / Store::name(Store::id_of(d1)); std::filesystem::rename(f, std::filesystem::path(dir + "/b") / Store::name(Store::id_of(d1) ^ 1), ec);
+        Store D(dir + "/b"); CHECK(D.docs.size() == 1 && D.get(Store::id_of(d2)) && !D.get(Store::id_of(d1))); }
+      std::error_code ec; std::filesystem::remove_all(dir, ec); }
     size_t cut_tried = 0, cut_accepted = 0;
     // adaptive channel: lost messages are never learnt, both ends stay identical, other epochs and diverged ends are refused
     // built-in channels: B2 (mc's default since 3.3) and B1 (older files) both round trip, have their own ids, and refuse each other's records
