@@ -1,0 +1,10 @@
+tr_wikipedia.txt ilk 512 KiB, 16 bitlik tablo (4 MiB), yalnız model eğitimi (kodlayıcı yok), en iyi 2 koşu, i7-8650U.
+ABL bit maskesi: 1 slot güncelleme yok, 2 karıştırıcı yok, 4 SSE yok, 8 slot arama yok, 16 bağlam hesaplama yok.
+ABL= 0  0.954 s  0.55 MB/s  227 ns/bit
+ABL= 1  0.643 s  0.82 MB/s  153 ns/bit
+ABL= 2  0.834 s  0.63 MB/s  199 ns/bit
+ABL= 4  0.875 s  0.60 MB/s  209 ns/bit
+ABL= 8  0.693 s  0.76 MB/s  165 ns/bit
+ABL=16  0.728 s  0.72 MB/s  174 ns/bit
+ABL=31  0.292 s  1.80 MB/s  70 ns/bit
+ABL=15  0.314 s  1.67 MB/s  75 ns/bit

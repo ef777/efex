@@ -1,0 +1,7 @@
+Model name:                           Intel(R) Core(TM) i7-8650U CPU @ 1.90GHz
+L2 cache:                             1 MiB (4 instances)
+L3 cache:                             8 MiB (1 instance)
+Slot 64 bayt
+tr_wikipedia.txt         | b12   0MiB  331844 0.49MB/s | b14   1MiB  292498 0.51MB/s | b16   4MiB  263308 0.48MB/s | b18  16MiB  247156 0.45MB/s | b21 128MiB  238237 0.44MB/s
+sil_dickens              | b12   0MiB  342660 0.55MB/s | b14   1MiB  301671 0.52MB/s | b16   4MiB  272287 0.48MB/s | b18  16MiB  253768 0.45MB/s | b21 128MiB  243550 0.47MB/s
+num_air.csv              | b12   0MiB  132738 0.56MB/s | b14   1MiB  122246 0.57MB/s | b16   4MiB  115388 0.58MB/s | b18  16MiB  112935 0.54MB/s | b21 128MiB  112215 0.56MB/s

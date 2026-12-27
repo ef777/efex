@@ -13,3 +13,5 @@ v3.0/
 *.efextmp
 __pycache__/
 research/hmodel.hpp
+research/gmodel.hpp
+research/amodel.hpp
