@@ -26,7 +26,7 @@ Bu modeller depoda değil, GitHub sürümünün eki olarak duruyor, çünkü **g
 | `tr_genel_256k.efx` | 72,575 B | `corpus/priors.py` | Turkish Wikipedia and Wikisource paragraphs, plus Tatoeba sentences / Türkçe Vikipedi ve Vikikaynak paragrafları, Tatoeba cümleleri |
 | `tr_mesaj_256k.efx` | 63,264 B | `corpus/priors.py` | Tatoeba sentences / Tatoeba cümleleri |
 | `tr_mesaj_64k.efx` | 18,764 B | `corpus/priors.py` | Tatoeba sentences / Tatoeba cümleleri |
-| `tr_sozluk_256k.zdict` (not yet attached / henüz eklenmedi) | 262,144 B | `corpus/make_zdict.py` | zstd dictionary trained on Turkish Wikipedia and Wikisource text (training split) / Türkçe Vikipedi ve Vikikaynak metninden (eğitim bölümü) eğitilmiş zstd sözlüğü |
+| `tr_sozluk_256k.zdict` (since 3.5 / 3.5'ten beri) | 262,144 B | `corpus/make_zdict.py` | zstd dictionary trained on Turkish Wikipedia and Wikisource text (training split) / Türkçe Vikipedi ve Vikikaynak metninden (eğitim bölümü) eğitilmiş zstd sözlüğü |
 
 Licences of the source texts: Wikipedia text is CC BY-SA 4.0 (attribution: Wikipedia contributors, https://tr.wikipedia.org). Wikisource text is mostly public domain, and otherwise CC BY-SA 4.0 (https://tr.wikisource.org). Tatoeba sentences are CC BY 2.0 FR (attribution: Tatoeba contributors, https://tatoeba.org). The dumps were read through the Hugging Face datasets `wikimedia/wikipedia` (20231101.tr) and `wikimedia/wikisource` (20231201.tr). The model files are excerpts of these texts and are shared under the same terms.
 

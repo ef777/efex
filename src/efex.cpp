@@ -46,7 +46,7 @@ static std::string ask_passphrase(const char* prompt) {
 static std::vector<std::string> key_lines(const std::string& p) { std::vector<std::string> o; std::string t; std::ifstream f(p); if (!f) throw Error("cannot read " + p);
     while (std::getline(f, t)) { while (!t.empty() && (t.back() == '\r' || t.back() == ' ')) t.pop_back(); if (!t.empty() && t[0] != '#') o.push_back(t); } return o; }
 
-constexpr const char* EFEX_VERSION = "3.4";
+constexpr const char* EFEX_VERSION = "3.5";
 int main(int c, char** v) { try {
     if (c == 2 && (std::string(v[1]) == "version" || std::string(v[1]) == "--version")) { std::cout << "efex " << EFEX_VERSION << "\n"; return 0; }
     if (c < 3) return usage(); std::string cmd = v[1]; Options o; Limits L; bool force = false, pass = false, classic = false; size_t kk = 0; Bytes prior, zdict; std::vector<std::string> a, rec, ids; std::unique_ptr<Store> store;

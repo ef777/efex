@@ -4,7 +4,7 @@
 
 EFEX, kayıpsız bir sıkıştırıcıdır. Çekirdeği tamsayı bağlam karıştırmadır (context mixing). C++20 ile yazıldı ve CPU'da çalışır. Türkçe ve İngilizce metin, Markdown, log ve CSV gibi kayıt verileri için ayarlandı. Hedefi en küçük çıktıdır; hız ikinci plandadır.
 
-> **Sürüm 3.4 · araştırma prototipi.** Ölçülen bütün sıkıştırıcılardan daha küçük çıktı veriyor: küçük Markdown ve Türkçe belgelerde %9–16, büyük dosyalarda %3–4. Buna karşılık yavaş: açma yaklaşık 0,5 MB/sn, zstd ise yüzlerce MB/sn. Şifreleme standart age v1 biçimindedir. Dosya biçimi değişebilir.
+> **Sürüm 3.5 · araştırma prototipi.** 3.5'te yeni: sözlüklü hızlı kip (kodek 14, aşağıda); sözlük verilmediğinde 3.5, 3.4 ile aynı dosyaları üretir. Ölçülen bütün sıkıştırıcılardan daha küçük çıktı veriyor: küçük Markdown ve Türkçe belgelerde %9–16, büyük dosyalarda %3–4. Buna karşılık yavaş: açma yaklaşık 0,5 MB/sn, zstd ise yüzlerce MB/sn. Şifreleme standart age v1 biçimindedir. Dosya biçimi değişebilir.
 
 Ayrıntılı rapor: [`REPORT.md`](REPORT.md). Modeller ve lisansları: [`MODELS.md`](MODELS.md). Bütün deneyler ve olumsuz sonuçlar: [`EFEX31_EK.md`](EFEX31_EK.md).
 
@@ -21,7 +21,7 @@ Bütün sürümler aynı makinede, aynı dosyalarla yeniden ölçüldü. Her dos
 | Düz yazı (Faz 0) | 29.422 | 10.461 | 9.587 | 8.519 | **8.201** | PPMd o6: 9.711 | −%15,5 |
 | Teknik rapor (Faz 0) | 20.000 | 8.415 | 8.095 | 7.279 | **7.069** | PPMd o6: 7.998 | −%11,6 |
 
-Kısaca: 3.1'den bu yana küçük belgelerde %8–19, büyük dosyalarda %1 kazanıldı. 3.0'dan bu yana belgelerde %16–22. 3.0 bir Python prototipiydi ve büyük kümelerde ölçülemeyecek kadar yavaştı; o sütundaki sayılar 3.0'ın kendi ölçümleri. 3.4 sıkıştırmada 3.3 ile aynı dosyaları üretiyor.
+Kısaca: 3.1'den bu yana küçük belgelerde %8–19, büyük dosyalarda %1 kazanıldı. 3.0'dan bu yana belgelerde %16–22. 3.0 bir Python prototipiydi ve büyük kümelerde ölçülemeyecek kadar yavaştı; o sütundaki sayılar 3.0'ın kendi ölçümleri. 3.4 sıkıştırmada 3.3 ile, 3.5 de sözlük verilmediğinde 3.4 ile aynı dosyaları üretiyor.
 
 Diğer rakipler, aynı kümelerde: zstd-19 1.005.970 / 586.931 / 4.103.089; Brotli-11 906.887 / 556.563 / 3.828.804; xz-9e 997.336 / 599.128 / 3.814.548. Sıra: Markdown / belge / büyük dosyalar. zpaq ve kanzi Türkçe belgelerde ölçülmedi.
 
@@ -38,7 +38,7 @@ Diğer rakipler, aynı kümelerde: zstd-19 1.005.970 / 586.931 / 4.103.089; Brot
 
 ¹ Markdown ölçümü, referans seçme eşiğinin gevşetilmesinden önce yapıldı.
 
-### Hızlı kip: sözlüklü zstd (kodek 14, `main` dalında, sürüme henüz girmedi)
+### Hızlı kip: sözlüklü zstd (kodek 14, 3.5'te yeni)
 
 `-m` bir zstd sözlüğü de alır. Parçalar o zaman sözlüklü zstd-19 ile de kodlanabilir; `-fast` ile birlikte açma zstd hızındadır. Türkçe sözlük `corpus/make_zdict.py` ile yalnız eğitim kümesinden üretilir (256 KiB). Ayrılmış testte, eğitim metniyle %5'ten fazla örtüşen 12 belge çıkarılarak, 158 Türkçe belge (tek iş parçacığı, Python bağlayıcılarıyla):
 
@@ -142,7 +142,7 @@ Karşılaştırma için: aynı dosyayı EFEX 3.4 tek başına 3.092 bayta, gönd
 
 EFEX is a lossless compressor built on integer-only context mixing. It is written in C++20 and runs on the CPU. It is tuned for Turkish and English text, Markdown, and record-like data such as logs and CSV. It aims for the smallest output and puts speed second.
 
-> **Version 3.4 · research prototype.** It gives smaller output than every compressor measured: 9–16% on small Markdown and Turkish documents, 3–4% on large files. It is slow: about 0.5 MB/s to decompress, against hundreds of MB/s for zstd. Encryption uses the standard age v1 format. The file format may change.
+> **Version 3.5 · research prototype.** New in 3.5: a fast mode with a dictionary (codec 14, below); without a dictionary, 3.5 produces the same files as 3.4. It gives smaller output than every compressor measured: 9–16% on small Markdown and Turkish documents, 3–4% on large files. It is slow: about 0.5 MB/s to decompress, against hundreds of MB/s for zstd. Encryption uses the standard age v1 format. The file format may change.
 
 Detailed report: [`REPORT.md`](REPORT.md). Models and their licences: [`MODELS.md`](MODELS.md). Every experiment and negative result: [`EFEX31_EK.md`](EFEX31_EK.md) (Turkish).
 
@@ -159,7 +159,7 @@ All versions were measured again on the same machine with the same files. Every 
 | Prose (phase 0) | 29,422 | 10,461 | 9,587 | 8,519 | **8,201** | PPMd o6: 9,711 | −15.5% |
 | Technical report (phase 0) | 20,000 | 8,415 | 8,095 | 7,279 | **7,069** | PPMd o6: 7,998 | −11.6% |
 
-In short: since 3.1, small documents shrank by 8–19% and large files by 1%. Since 3.0, documents shrank by 16–22%. 3.0 was a Python prototype, too slow for the large sets; its column holds 3.0's own measurements. 3.4 produces the same compressed files as 3.3.
+In short: since 3.1, small documents shrank by 8–19% and large files by 1%. Since 3.0, documents shrank by 16–22%. 3.0 was a Python prototype, too slow for the large sets; its column holds 3.0's own measurements. 3.4 produces the same compressed files as 3.3, and 3.5 the same as 3.4 when no dictionary is given.
 
 Other rivals on the same sets: zstd-19 1,005,970 / 586,931 / 4,103,089; Brotli-11 906,887 / 556,563 / 3,828,804; xz-9e 997,336 / 599,128 / 3,814,548. Order: Markdown / documents / large files. zpaq and kanzi were not measured on the Turkish documents.
 
@@ -176,7 +176,7 @@ When both ends share extra information, the gain grows:
 
 ¹ The Markdown figure was measured before the reference-selection threshold was relaxed.
 
-### Fast mode: zstd with a dictionary (codec 14, on `main`, not yet in a release)
+### Fast mode: zstd with a dictionary (codec 14, new in 3.5)
 
 `-m` also takes a zstd dictionary. Parts may then also be coded by zstd-19 with it; with `-fast`, decoding runs at zstd speed. The Turkish dictionary is built by `corpus/make_zdict.py` from the training set only (256 KiB). On the held-out set, leaving out the 12 documents that overlap the training text by more than 5%, 158 Turkish documents (one thread, Python bindings):
 
