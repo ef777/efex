@@ -20,11 +20,12 @@ static Bytes load(const std::string& p) { std::ifstream f(p, std::ios::binary); 
 static void save(const std::string& p, const Bytes& b, bool force) { // publish only complete files
     if (fs::exists(p) && !force) throw Error("output exists (use -f): " + p); std::string t = p + ".efextmp"; { std::ofstream f(t, std::ios::binary); f.write((const char*)b.data(), std::streamsize(b.size())); f.close(); if (!f) { fs::remove(t); throw Error("write failed"); } } fs::rename(t, p); }
 static int usage() { std::cerr <<
-    "efex c [-fast|-mid|-full|-solid|-rev1|-exact] [-m model.efx] [-j N] [-f] [-r age1...] [-R recipients.txt] [-p] in out\n"
+    "efex c [-fast|-mid|-full|-solid|-nodedup|-rev1|-exact] [-m model.efx] [-j N] [-f] [-r age1...] [-R recipients.txt] [-p] in out\n"
     "efex d [-m model.efx] [-j N] [-f] [-i identity.txt] [-p] in out\n"
     "efex keygen identity.txt         (X25519 key; prints the public key)\n"
     "efex t file... | efex l file | efex b file...\n"
     "-mid: six-context model, about twice as fast. -solid: one CMX part up to 16 MiB (default 1 MiB parts decode in parallel).\n"
+    "Files over one part: long repeats across parts become references first (-nodedup turns this off).\n"
     "-p reads the passphrase from EFEX_PASSPHRASE or asks on the terminal. Encrypted output is a standard age v1 file.\n"; return 2; }
 static std::string ask_passphrase(const char* prompt) {
     if (const char* e = getenv("EFEX_PASSPHRASE")) return e;
@@ -42,7 +43,7 @@ static std::vector<std::string> key_lines(const std::string& p) { std::vector<st
 int main(int c, char** v) { try {
     if (c < 3) return usage(); std::string cmd = v[1]; Options o; Limits L; bool force = false, pass = false; Bytes prior; std::vector<std::string> a, rec, ids;
     for (int i = 2; i < c; i++) { std::string s = v[i]; const bool more = i + 1 < c;
-        if (s == "-fast") o.archive = false; else if (s == "-mid") o.mid = true; else if (s == "-solid") o.part = PART2; else if (s == "-part" && more) o.part = size_t(std::clamp(atoi(v[++i]), 64, 16384)) * 1024 / GRID * GRID; else if (s == "-full") o.full = true; else if (s == "-rev1") o.rev = 1, o.exact = true; else if (s == "-exact") o.exact = true; else if (s == "-f") force = true;
+        if (s == "-fast") o.archive = false; else if (s == "-mid") o.mid = true; else if (s == "-solid") o.part = PART2; else if (s == "-nodedup") o.dedup = false; else if (s == "-part" && more) o.part = size_t(std::clamp(atoi(v[++i]), 64, 16384)) * 1024 / GRID * GRID; else if (s == "-full") o.full = true; else if (s == "-rev1") o.rev = 1, o.exact = true; else if (s == "-exact") o.exact = true; else if (s == "-f") force = true;
         else if (s == "-m" && more) { prior = load(v[++i]); if (prior.size() > 4 && !memcmp(prior.data(), "EFX3", 4)) prior = unpack(prior.data(), prior.size()); if (prior.empty() || prior.size() > PRIOR_MAX) throw Error("model size"); o.prior = L.prior = &prior; }
         else if (s == "-j" && more) o.threads = L.threads = unsigned(std::max(1, atoi(v[++i])));
         else if (s == "-r" && more) rec.push_back(v[++i]); else if (s == "-R" && more) { for (auto& k : key_lines(v[++i])) rec.push_back(k); }
@@ -69,5 +70,5 @@ int main(int c, char** v) { try {
     if (cmd == "t") { for (auto& f : a) { Bytes y = unseal(load(f)); std::cout << f << " OK " << unpack(y.data(), y.size(), L).size() << "\n"; } return 0; }
     if (cmd == "l" && a.size() == 1) { Bytes y = unseal(load(a[0])); Parsed p = parse(y.data(), y.size(), L); std::cout << "rev " << p.rev << " kind " << p.kind << " raw " << p.raw << "\n"; for (auto& r : p.rows) std::cout << r.off << " " << r.poff << " codec " << int(r.codec) << "\n"; return 0; }
     if (cmd == "b") { for (auto& f : a) { Bytes x = load(f); Report r; auto t0 = now(); Bytes y = pack(x, o, &r); auto t1 = now(); bool ok = unpack(y.data(), y.size(), L) == x; auto t2 = now();
-        printf("%s %zu %zu %s %.3f %.3f %zu %s\n", f.substr(f.find_last_of("/\\") + 1).c_str(), x.size(), y.size(), r.kind == 2 ? r.codecs.c_str() : r.kind ? "Z" : "R", sec(t1 - t0), sec(t2 - t1), r.tried, ok ? "ok" : "FAIL"); fflush(stdout); if (!ok) return 1; } return 0; }
+        printf("%s %zu %zu %s %.3f %.3f %zu %s\n", f.substr(f.find_last_of("/\\") + 1).c_str(), x.size(), y.size(), r.kind >= 2 ? r.codecs.c_str() : r.kind ? "Z" : "R", sec(t1 - t0), sec(t2 - t1), r.tried, ok ? "ok" : "FAIL"); fflush(stdout); if (!ok) return 1; } return 0; }
     return usage(); } catch (const std::exception& e) { std::cerr << "efex: " << e.what() << "\n"; return 1; } }

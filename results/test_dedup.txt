@@ -1,0 +1,9 @@
+test_md5.md varsayilan: 853876 kind 2  acma 16.36s  ayni
+test_md5.md -nodedup: 853876 kind 2  acma 14.73s  ayni
+test_md5.md -solid: 838116 kind 2  acma 28.49s  ayni
+test_sil.bin varsayilan: 1603701 kind 3  acma 19.64s  ayni
+test_sil.bin -nodedup: 1575379 kind 2  acma 18.20s  ayni
+test_sil.bin -solid: 1652729 kind 2  acma 44.18s  ayni
+test_sil.bin varsayilan: 1575379 kind 2 ayni
+md8m.txt varsayilan: 1261076 kind 3 ayni
+md8m -nodedup: 1389238 kind 2

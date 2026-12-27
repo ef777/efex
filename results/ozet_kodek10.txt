@@ -1,0 +1,17 @@
+md_tekil 139 dosya, ham 3067214, EFEX (kodek 10 ile) 773620
+  zstd19     1005970  EFEX farki -23.1%
+  brotli11    906887  EFEX farki -14.7%
+  xz9e        997336  EFEX farki -22.4%
+  ppmd_o6     847574  EFEX farki -8.7%
+  zpaq_m5     964710  EFEX farki -19.8%
+  kanzi_l9    881108  EFEX farki -12.2%
+  dosya bazinda en iyi: 136/139 dosya (onceki: 62/139)
+  kodek 10 secilen dosya: 139/139
+md: zstd-19 + ayni gomulu metin sozluk olarak 967970, EFEX 773620 (-20.1%)
+turkce_belge: zstd-19 + ayni gomulu metin sozluk olarak 547371, EFEX 436880 (-20.2%)
+turkce_belge 170 dosya, ham 1584096, EFEX (kodek 10) 436880
+  zstd19      586931  EFEX farki -25.6%
+  brotli11    556563  EFEX farki -21.5%
+  xz9e        599128  EFEX farki -27.1%
+  ppmd_o6     487108  EFEX farki -10.3%
+  dosya bazinda en iyi: 168/170

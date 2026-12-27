@@ -1,4 +1,4 @@
-# EFEX 3.1 — Çalışan sistem ve ölçüm eki
+# EFEX 3.1 / 3.2 — Çalışan sistem ve ölçüm eki
 
 27 Aralık 2026 · 3.0-rc0 belgesinin devamı. Aksi yazılmadıkça sayılar i7-8650U dizüstünde, WSL/GCC 13 ile **ölçüldü**.
 
@@ -72,7 +72,37 @@ Modeller herkese açık Vikipedi, Vikikaynak ve Tatoeba metninden parçalardır.
 - **Olumsuz: bir bit önceden bellek çağırma.** Gürültü içinde fark yok; kaldırıldı. Darboğaz bellek değil hesaplama: 6 bağlamla bile bit başına ~300 döngü, lpaq ile aynı düzey.
 - **Olumsuz: parçalara bölüp paralel açma (1 MiB içinde).** 256 KiB parçada 4 çekirdekle 2,4 kat hız, ama boyut +%9. Varsayılan yalnız 1 MiB üstünü böler.
 
-## 8. Sonraki adım önerisi
+## 9. EFEX 3.2 deneyleri
+
+Ayar kararları `corpus/dev` üzerinde verildi; sonuçlar ayrılmış `corpus/test` kümesinden. Bu makinede deneyler sırasında başka bir program da CPU kullanıyordu; hızlar bu yüzden yalnız aynı anda yapılan ölçümler arasında karşılaştırılabilir.
+
+**Tutanlar**
+
+| Deney | Sonuç |
+|---|---|
+| Gömülü önbilgi (kodek 10): 64 KiB sentetik iki dilli metin, ≤ 256 KiB parçalar ısıtılmış modelden başlar | 139 Markdown: 836.429 → 773.620 (−%7,5), PPMd'ye göre −%8,7, dosya bazında 136/139 en iyi. 170 Türkçe belge: 507.543 → 436.880, PPMd'ye göre −%10,3, 168/170 en iyi |
+| Sentetik metin, gerçek metne karşı (ayar kümesi, küçük dosyalar) | gerçek 64 KiB −%11,1, sentetik −%10,0. Markdown'da sentetik biraz daha iyi, Türkçede 1 puan geride |
+| Gömülü metnin boyu (ayar kümesi) | 32 KiB −%9,2, 64 KiB −%11,1, 128 KiB −%12,6, 512 KiB −%14,6 (gerçek metinle). Eğitim süresi yüzünden 64 KiB seçildi |
+| Durum önbelleği | küçük dosyada açma 0,69 s → 0,18 s. Bozuk önbellek reddedilip yeniden eğitildi |
+| Metin testiyle Markdown bayrağı | her zaman açık bayrak ikili Silesia dosyalarında +%0,3–2,1 kaybettiriyordu; metin testiyle 14 dosyalık küme 2.120.498 → 2.115.570 |
+| Uzun tekrar ayıklama (kind 3), yalnız metin parçalarında | 8 MB Markdown (eğitim kümesinden): bkz. README. Ayrılmış Silesia birleşiminde devreye girmiyor, ayrılmış 5 MB Markdown'da tekrar az |
+| İki dilli kurulu model (`-m`, 256 KB) | 139 Markdown −%11,4 (modelsiz CMX'e göre), Türkçe belgelerde Türkçe modele göre +%5,4 |
+
+**Tutmayanlar**
+
+| Deney | Sonuç |
+|---|---|
+| EKİN tokenizer 2 (64k) ön dönüşüm, parça numarası 1–3 bayt | küçük Türkçe belgede −%15,6 ama kurulu modelin −%27,1'inin gerisinde; büyük dosyalarda +%11–24, İngilizce Markdown'da +%20. Bayt bağlamlarını bozuyor |
+| EKİN-LM 150M + rANS (araştırma kodu `research/lmz.py`) | 5,3 KB Türkçe belge: 1.724 bayt; kurulu modelli CMX 1.447. Hız 32 bayt/sn. Kayıpsız geri dönüş doğrulandı ama hem daha büyük hem binlerce kat yavaş |
+| BWT (libsais) + küçük bit karıştırıcı (`src/bwx.hpp`) | aynı anda ölçümde CMX'ten 6 kat, CMX-hızlı'dan 3 kat hızlı; boyut düzyazıda CMX-hızlı düzeyinde, Markdown'da %14 kötü (250 KB'a karşı 219 KB) |
+| Isıtılmış karıştırıcı ağırlıkları tek başına | küçük dosyada −%2–3,8, toplamda −%0,6; gömülü önbilgi bunu kapsıyor |
+| Parçaları önbilgiyle ısıtıp bölmek | 256 KiB parçada bölme kaybı %9,3 → %4,9; yeterli değil |
+| Çatallanan model (parça i, ata parçanın bitiş durumundan başlar) | 1 MB dosyada yıldız düzeni kaybı %10 → %1,5–2, ama 8 MB'da omurga düzeninde bile +%7,5; biçime eklenmedi |
+| Uzun tekrar ayıklama, her yerde | 4 MB karışık dosyada +%2,9, ikili Silesia birleşiminde +%1,8. Bu yüzden yalnız parçalar arası ve yalnız metin |
+
+**Bulunan hata:** CMX-hızlı'da (kodek 9) `sel[1]` ve `sel[2]` boyu 1 olan diziye yazılıyordu (UBSan). Taşan değerler kullanılmadan önce yeniden yazıldığı için çıktı değişmiyordu; düzeltme sonrası kodek 9 dosyaları bayt bayt aynı kaldı.
+
+## 10. Sonraki adım önerisi
 
 1. Gerçek saha kaydı ve izinli mesaj örnekleriyle model üretip aynı testi yinele.
 2. Tek parçalı dosyalar için kısa başlık (dizinsiz tür); küçük dosyada 23 bayt kazandırır.

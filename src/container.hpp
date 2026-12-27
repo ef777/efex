@@ -5,6 +5,9 @@
 #include <cstdio>
 #include <string>
 #include <functional>
+#include <filesystem>
+#include <random>
+#include <map>
 #include <mutex>
 #include <thread>
 #define ZSTD_STATIC_LINKING_ONLY
@@ -15,7 +18,7 @@ inline u32 crc32(const u8* p, size_t n) { static const auto t = [] { std::vector
     u32 c = 0xffffffffu; for (size_t i = 0; i < n; i++) c = t[(c ^ p[i]) & 255] ^ (c >> 8); return ~c; }
 inline u32 crc32(const Bytes& b) { return crc32(b.data(), b.size()); }
 struct Limits { u64 max_output = u64(1) << 30; u64 max_index = 1 << 20; u64 max_window = 8 << 20; unsigned threads = 4; const Bytes* prior = nullptr; };
-enum Codec : u8 { RAW, ZSTD, D1Z, D2Z, CM7, CMX, D1X, D2X, CMXP, CMXF, NCODEC };
+enum Codec : u8 { RAW, ZSTD, D1Z, D2Z, CM7, CMX, D1X, D2X, CMXP, CMXF, CMXB, NCODEC };
 constexpr size_t GRID = 65536, PART1 = size_t(1) << 20, PART2 = size_t(1) << 24;
 
 inline Bytes zc(const Bytes& x, int level = 19) { Bytes y(ZSTD_compressBound(x.size())); size_t n = ZSTD_compress(y.data(), y.size(), x.data(), x.size(), level); if (ZSTD_isError(n)) throw Error("zstd encode"); y.resize(n); return y; }
@@ -33,16 +36,45 @@ inline Bytes prior_encode(const Bytes& t, const Bytes& x) { auto m = std::make_u
 inline Bytes prior_decode(const Bytes* t, const u8* d, size_t len, size_t n) { if (len < 4) throw Error("prior: short"); const u32 id = u32(d[0]) | u32(d[1]) << 8 | u32(d[2]) << 16 | u32(d[3]) << 24;
     if (!t || crc32(*t) != id) { char b[64]; snprintf(b, sizeof b, "prior: this file needs model %08x (-m)", id); throw Error(b); }
     auto m = std::make_unique<Model>(t->size() + n, Model::pick_bits(t->size() + n)); model_train(*m, t->data(), t->size()); return decode_with(*m, d + 4, len - 4, n); }
+// Codec 10: CMX started from a model trained on the built-in prior B1. Payload as codec 5 (u16le record | flags << 11).
+// One trained model per table size and process; every part starts from a copy of it.
+#include "builtin_b1.inc"
+constexpr size_t BMAX = size_t(256) << 10;  // largest part coded with codec 10
+inline const Bytes& builtin_b1() { static const Bytes t = [] { Bytes x(B1_N); size_t n = ZSTD_decompress(x.data(), x.size(), B1_Z, sizeof B1_Z);
+        if (ZSTD_isError(n) || n != B1_N || crc32(x) != B1_CRC) throw Error("builtin prior: damaged"); return x; }(); return t; }
+// The trained B1 model is cached on disk ($EFEX_CACHE, else $XDG_CACHE_HOME/efex, ~/.cache/efex or %LOCALAPPDATA%\efex):
+// about 12 MiB per table size, read in milliseconds instead of retraining. EFEX_CACHE=off disables it.
+inline std::string b1_cache_path(int bits, u32 flags) { std::string d; auto env = [](const char* k) { const char* v = std::getenv(k); return v ? std::string(v) : std::string(); };
+    if (!(d = env("EFEX_CACHE")).empty()) { if (d == "off") return {}; } else if (!(d = env("XDG_CACHE_HOME")).empty()) d += "/efex"; else if (!(d = env("LOCALAPPDATA")).empty()) d += "\\efex"; else if (!(d = env("HOME")).empty()) d += "/.cache/efex"; else return {};
+    std::error_code ec; std::filesystem::create_directories(d, ec); char b[96]; snprintf(b, sizeof b, "/b1-%08x-%d-%u-s%zu.state", B1_CRC, bits, flags, sizeof(Model)); return d + b; }
+inline bool b1_cache_load(Model& m, int bits, u32 flags) { const std::string p = b1_cache_path(bits, flags); if (p.empty()) return false;
+    std::error_code ec; const auto sz = std::filesystem::file_size(p, ec); if (ec || sz < 8 || sz > (u64(256) << 20)) return false;
+    FILE* f = fopen(p.c_str(), "rb"); if (!f) return false; std::vector<u8> d(static_cast<size_t>(sz)); const bool rd = fread(d.data(), 1, d.size(), f) == d.size(); fclose(f);
+    if (!rd || memcmp(d.data(), "EFXS", 4) || (u32(d[4]) | u32(d[5]) << 8 | u32(d[6]) << 16 | u32(d[7]) << 24) != crc32(d.data() + 8, d.size() - 8)) return false;
+    if (state_load(m, d.data() + 8, d.size() - 8)) return true;
+    m = Model(m.hist.size(), bits, 0, flags); return false; }  // a rejected state may have overwritten part of m: rebuild it
+inline void b1_cache_save(Model& m, int bits, u32 flags) { const std::string p = b1_cache_path(bits, flags); if (p.empty()) return; std::vector<u8> s = state_save(m);
+    const u32 sc = crc32(s.data(), s.size()); Bytes h{'E', 'F', 'X', 'S', u8(sc), u8(sc >> 8), u8(sc >> 16), u8(sc >> 24)}; const std::string t = p + "." + std::to_string(std::random_device{}()) + ".tmp";
+    FILE* f = fopen(t.c_str(), "wb"); if (!f) return; bool ok = fwrite(h.data(), 1, h.size(), f) == h.size() && fwrite(s.data(), 1, s.size(), f) == s.size(); ok = fclose(f) == 0 && ok;
+    std::error_code ec; if (ok) std::filesystem::rename(t, p, ec); if (!ok || ec) std::filesystem::remove(t, ec); }
+inline std::unique_ptr<Model> b1_model(size_t n, u32 rec, u32 flags) { const Bytes& t = builtin_b1(); const int bits = Model::pick_bits(t.size() + n);
+    static std::mutex mu; static std::map<std::pair<int, u32>, std::unique_ptr<Model>> base; std::lock_guard g(mu); auto& b = base[{bits, flags}];
+    if (!b) { b = std::make_unique<Model>(t.size() + BMAX + 8, bits, 0, flags); if (!b1_cache_load(*b, bits, flags)) { model_train(*b, t.data(), t.size()); b1_cache_save(*b, bits, flags); } }
+    auto m = std::make_unique<Model>(*b); m->rec = rec; m->predict(); return m; }
+inline Bytes b1_encode_r(const Bytes& x, u32 rec) { auto m = b1_model(x.size(), rec, 1); const u32 f = rec | 1u << 11; Bytes y{u8(f), u8(f >> 8)}, b = encode_with(*m, x.data(), x.size()); y.insert(y.end(), b.begin(), b.end()); return y; }
+inline Bytes b1_encode(const Bytes& x) { const u32 r = find_record(x.data(), x.size()); Bytes p = b1_encode_r(x, 0); if (!r) return p; Bytes q = b1_encode_r(x, r); return q.size() < p.size() ? q : p; }
+inline Bytes b1_decode(const u8* d, size_t len, size_t n) { if (len < 2 || n > BMAX) throw Error("cmxb: size"); const u32 f = u32(d[0] | d[1] << 8), r = f & 2047;
+    if (r == 1 || r > 1024) throw Error("cmxb: record length"); if ((f >> 11) != 1) throw Error("cmxb: flags"); auto m = b1_model(n, r, 1); return decode_with(*m, d + 2, len - 2, n); }
 inline Bytes encode_part(Codec c, const Bytes& x) { switch (c) {
     case RAW: return x; case ZSTD: return zc(x); case D1Z: return zc(num_forward(x, 1)); case D2Z: return zc(num_forward(x, 2));
-    case CM7: return cm7<true>(x.data(), x.size(), x.size()); case CMX: return cmx_encode(x); case CMXF: return cmx_encode<ModelFast>(x);
+    case CM7: return cm7<true>(x.data(), x.size(), x.size()); case CMX: return cmx_encode(x); case CMXF: return cmx_encode<ModelFast>(x); case CMXB: return b1_encode(x);
     default: { Bytes t = num_forward(x, c == D1X ? 1 : 2), o; for (int k = 0; k < 4; k++) o.push_back(u8(t.size() >> (8 * k))); Bytes y = cmx_encode(t); o.insert(o.end(), y.begin(), y.end()); return o; } } }
 inline Bytes decode_part(u8 c, const u8* d, size_t len, size_t n, const Limits& L) { const u64 mid = 4 + 7 * u64(n); switch (c) {
     case RAW: if (len != n) throw Error("raw: length"); return Bytes(d, d + len);
     case ZSTD: return zd(d, len, n, L, true); case D1Z: case D2Z: return num_inverse(zd(d, len, mid, L, false), c - 1, n);
     case CM7: return cm7<false>(d, len, n); case CMX: return cmx_decode(d, len, n); case CMXF: return cmx_decode<ModelFast>(d, len, n);
     case D1X: case D2X: { if (len < 4) throw Error("dx: short"); u64 t = u64(d[0]) | u64(d[1]) << 8 | u64(d[2]) << 16 | u64(d[3]) << 24; if (t > mid) throw Error("dx: length"); return num_inverse(cmx_decode(d + 4, len - 4, size_t(t)), c == D1X ? 1 : 2, n); }
-    case CMXP: return prior_decode(L.prior, d, len, n);
+    case CMXP: return prior_decode(L.prior, d, len, n); case CMXB: return b1_decode(d, len, n);
     default: throw Error("unknown codec"); } }
 
 inline void put(Bytes& o, u64 v, int n) { for (int i = 0; i < n; i++) o.push_back(u8(v >> (8 * i))); }
@@ -58,8 +90,8 @@ struct Parsed { int rev, kind; u64 raw; std::vector<Row> rows; const u8* data; s
 inline Parsed parse(const u8* p, size_t n, const Limits& L) {
     if (n < 32) throw Error("header: short"); if (memcmp(p, "EFX3", 4)) throw Error("header: magic"); if (get(p + 28, 4) != crc32(p, 28)) throw Error("header: crc");
     Parsed r{p[4], p[5], get(p + 8, 8), {}, p + 32, n - 32, u32(get(p + 20, 4))}; u64 cnt = get(p + 16, 4);
-    if (r.rev < 1 || r.rev > 2 || r.kind > 2 || p[6] || p[7]) throw Error("header: unsupported"); if (r.raw > L.max_output) throw Error("header: output limit");
-    if (r.kind < 2) { if (cnt || get(p + 24, 4) || (!r.raw && r.kind) || (r.kind == 0 && r.len != r.raw)) throw Error("header: fields"); return r; }
+    if (r.rev < 1 || r.rev > 2 || r.kind > (r.rev == 2 ? 3 : 2) || p[6] || p[7]) throw Error("header: unsupported"); if (r.raw > L.max_output) throw Error("header: output limit");
+    if (r.kind != 2) { if (cnt || get(p + 24, 4) || (!r.raw && r.kind) || (r.kind == 0 && r.len != r.raw)) throw Error("header: fields"); return r; }
     const u64 maxp = r.rev == 1 ? PART1 : PART2;
     if (!cnt || cnt > (r.raw + GRID - 1) / GRID || cnt * 24 > L.max_index || cnt * 24 > r.len) throw Error("index: count"); if (crc32(p + 32, size_t(cnt * 24)) != get(p + 24, 4)) throw Error("index: crc");
     r.data += cnt * 24; r.len -= size_t(cnt * 24);
@@ -70,12 +102,50 @@ inline Parsed parse(const u8* p, size_t n, const Limits& L) {
     if (r.raw - r.rows.back().off > maxp) throw Error("index: part size"); return r; }
 inline Bytes unpack_part(const Parsed& f, size_t i, const Limits& L) { const Row& w = f.rows.at(i); bool l = i + 1 == f.rows.size(); size_t n = size_t((l ? f.raw : f.rows[i + 1].off) - w.off), len = size_t((l ? f.len : f.rows[i + 1].poff) - w.poff);
     Bytes x = decode_part(w.codec, f.data + w.poff, len, n, L); if (x.size() != n || crc32(x) != w.crc) throw Error("part: length or crc"); return x; }
-inline Bytes unpack(const u8* p, size_t n, const Limits& L = {}) { Parsed f = parse(p, n, L); Bytes x;
-    if (f.kind == 0) x.assign(f.data, f.data + f.len); else if (f.kind == 1) x = zd(f.data, f.len, f.raw, L, true);
+// Kind 3 (rev 2), long-range dedup: in text parts, repeats of 64+ bytes whose source lies in an earlier part become references, so
+// independently decoded parts keep most of what a single solid part would gain. Data: varint length of R | R | T, where
+// R and T are complete kind 0-2 files of the reference stream and of the remaining literal bytes. A reference is
+// three varints: literal bytes before it, distance back into the output, length.
+constexpr size_t DMIN = 64, DWIN = 32;
+inline void varint(Bytes& o, u64 v) { while (v >= 128) { o.push_back(u8(v | 128)); v >>= 7; } o.push_back(u8(v)); }
+inline u64 unvarint(const u8*& p, const u8* e) { u64 v = 0; for (int k = 0; k < 10; k++) { if (p == e) throw Error("dedup: varint"); const u8 c = *p++; v |= u64(c & 127) << (7 * k); if (c < 128) return v; } throw Error("dedup: varint"); }
+struct Dedup { Bytes lit, refs; size_t covered = 0; };
+inline Dedup dedup_scan(const Bytes& x, size_t P) {
+    Dedup d; const size_t n = x.size(); if (n < 2 * DMIN || P < DMIN) { d.lit = x; return d; }
+    constexpr int HB = 22; std::vector<u32> T(size_t(1) << HB, 0); constexpr u32 B = 0x01000193u; u32 BA = 1; for (size_t k = 0; k < DWIN; k++) BA *= B;
+    auto hash_at = [&](size_t i) { u32 h = 0; for (size_t k = 0; k < DWIN; k++) h = h * B + x[i + k]; return h; };
+    auto slot = [&](u32 h) { return (h * 0x9E3779B1u) >> (32 - HB); };
+    // binary parts keep their bytes: removing spans there shifts record alignment, which the record contexts rely on
+    std::vector<u8> text((n + P - 1) / P); for (size_t k = 0; k < text.size(); k++) text[k] = looks_text(x.data() + k * P, std::min(P, n - k * P));
+    size_t i = 0, last = 0, filled = 0; u32 h = hash_at(0);
+    while (i + DWIN <= n) {
+        const size_t part = i / P * P;
+        if (filled < part) { size_t a = filled; u32 g = hash_at(a); for (; a + DWIN <= part; a++) { if (!(a & 1)) T[slot(g)] = u32(a + 1); if (a + DWIN < n) g = g * B - BA * x[a] + x[a + DWIN]; } filled = part; }
+        const u32 c = T[slot(h)];
+        if (c && text[i / P]) { size_t j = c - 1; if (j < part && !memcmp(&x[j], &x[i], DWIN)) {
+            size_t L = DWIN; while (i + L < n && x[j + L] == x[i + L]) L++; size_t b = 0; while (b < i - last && b < j && x[i - b - 1] == x[j - b - 1]) b++;
+            if (L + b >= DMIN) { const size_t s0 = i - b; d.lit.insert(d.lit.end(), x.begin() + last, x.begin() + s0); varint(d.refs, s0 - last); varint(d.refs, i - j); varint(d.refs, L + b);
+                d.covered += L + b; i = last = s0 + L + b; if (i + DWIN <= n) h = hash_at(i); continue; } } }
+        if (i + DWIN < n) h = h * B - BA * x[i] + x[i + DWIN]; i++; }
+    d.lit.insert(d.lit.end(), x.begin() + last, x.end()); return d; }
+inline Bytes dedup_apply(const Bytes& lit, const Bytes& refs, u64 raw) {
+    Bytes o; o.reserve(size_t(raw)); size_t lp = 0; const u8 *p = refs.data(), *e = p + refs.size();
+    while (p < e) { const u64 g = unvarint(p, e), dist = unvarint(p, e), len = unvarint(p, e);
+        if (g > lit.size() - lp || len < DMIN || o.size() + g + len > raw) throw Error("dedup: reference range");
+        o.insert(o.end(), lit.begin() + lp, lit.begin() + lp + g); lp += size_t(g); if (!dist || dist > o.size()) throw Error("dedup: distance");
+        size_t src = o.size() - size_t(dist); for (u64 k = 0; k < len; k++) o.push_back(o[src + k]); }
+    if (o.size() + (lit.size() - lp) != raw) throw Error("dedup: length"); o.insert(o.end(), lit.begin() + lp, lit.end()); return o; }
+inline Bytes unpack(const u8* p, size_t n, const Limits& L = {});
+inline Bytes unpack_dedup(const Parsed& f, const Limits& L) {
+    const u8 *q = f.data, *e = f.data + f.len; const u64 rl = unvarint(q, e); if (rl > u64(e - q)) throw Error("dedup: length");
+    for (const u8* s : {q, q + rl}) { size_t m = s == q ? size_t(rl) : size_t(e - q - rl); if (m < 32 || s[5] > 2) throw Error("dedup: inner kind"); }
+    Limits I = L; I.max_output = f.raw; Bytes R = unpack(q, size_t(rl), I), T = unpack(q + rl, size_t(e - q - rl), I); return dedup_apply(T, R, f.raw); }
+inline Bytes unpack(const u8* p, size_t n, const Limits& L) { Parsed f = parse(p, n, L); Bytes x;
+    if (f.kind == 3) x = unpack_dedup(f, L); else if (f.kind == 0) x.assign(f.data, f.data + f.len); else if (f.kind == 1) x = zd(f.data, f.len, f.raw, L, true);
     else { std::vector<Bytes> o(f.rows.size()); parallel(o.size(), L.threads, [&](size_t i) { o[i] = unpack_part(f, i, L); }); x.reserve(size_t(f.raw)); for (auto& b : o) x.insert(x.end(), b.begin(), b.end()); }
     if (x.size() != f.raw || crc32(x) != f.crc) throw Error("file: length or crc"); return x; }
 
-struct Options { int rev = 2; bool archive = true; bool full = false; bool exact = false; bool mid = false; unsigned threads = 4; const Bytes* prior = nullptr; size_t part = PART1; };
+struct Options { int rev = 2; bool archive = true; bool full = false; bool exact = false; bool mid = false; unsigned threads = 4; const Bytes* prior = nullptr; size_t part = PART1; bool dedup = true; };
 struct Report { int kind = 0; size_t parts = 0; std::string codecs; size_t tried = 0; };
 struct Cand { Codec c; Bytes y; };
 // Selector: zstd-1 probes on the plain and delta streams decide which CMX candidates are worth running.
@@ -86,22 +156,28 @@ inline Cand best_part(const Bytes& x, const Options& o, std::atomic<size_t>& tri
     if (o.mid) { offer(CMXF); return b; }  // balanced profile: the six-context model only
     const bool primed = o.prior && x.size() <= PART1;
     auto offer_prior = [&] { if (!primed) return; tried++; Bytes y = prior_encode(*o.prior, x); if (y.size() < b.y.size()) b = {CMXP, std::move(y)}; };
-    if (o.full) { for (Codec c : {CMX, D1X, D2X}) offer(c); offer_prior(); return b; }
+    if (o.full) { for (Codec c : {CMX, D1X, D2X}) offer(c); if (x.size() <= BMAX) offer(CMXB); offer_prior(); return b; }
     size_t z = zc(x, 3).size(), d1 = zc(num_forward(x, 1), 3).size(), d2 = zc(num_forward(x, 2), 3).size(), d = std::min(d1, d2);
     if (z * 100 > x.size() * 99 && d * 100 > x.size() * 99) { // near incompressible: try a 64 KiB CMX probe first
         Bytes s(x.begin(), x.begin() + std::min(x.size(), GRID)); if (cmx_encode(s).size() * 1000 > s.size() * 995) return b; }
-    offer(CMX); if (d * 100 < z * 97) offer(d1 <= d2 ? D1X : D2X); // zstd probes mispredict CMX on delta data, so CMX always runs
+    offer(CMX); if (x.size() <= BMAX) offer(CMXB); if (d * 100 < z * 97) offer(d1 <= d2 ? D1X : D2X); // zstd probes mispredict CMX on delta data, so CMX always runs
     if (b.c != RAW) offer_prior();
     return b; }
 
 inline Bytes pack(const Bytes& x, const Options& o = {}, Report* rep = nullptr) {
     Report r; Bytes none, best = header(o.rev, 0, x, none); best.insert(best.end(), x.begin(), x.end()); if (x.empty()) { if (rep) *rep = r; return best; }
     { Bytes h = header(o.rev, 1, x, none), z = zc(x); h.insert(h.end(), z.begin(), z.end()); if (h.size() < best.size()) { best = h; r.kind = 1; } }
+    if (o.rev == 2 && o.archive && o.dedup && x.size() > o.part) {
+        Dedup d = dedup_scan(x, o.part);
+        if (d.covered * 100 >= x.size() * 3) { Options q = o; q.dedup = false; Report rr; Bytes R = pack(d.refs, q), T = pack(d.lit, q, &rr);
+            Bytes h = header(2, 3, x, none); varint(h, R.size()); h.insert(h.end(), R.begin(), R.end()); h.insert(h.end(), T.begin(), T.end());
+            if (!o.full) { rr.kind = 3; if (rep) *rep = rr; return h; }  // the full profile also codes the plain plan and keeps the smaller
+            if (h.size() < best.size()) { best = std::move(h); r = rr; r.kind = 3; } } }
     std::atomic<size_t> tried{0}; using Plan = std::vector<std::pair<size_t, size_t>>; const size_t N = x.size(), K = (N + GRID - 1) / GRID;
     auto slice = [&](size_t a, size_t b) { return Bytes(x.begin() + a, x.begin() + b); };
     auto emit = [&](const Plan& seg, std::vector<Cand>& c) { // write an indexed file for a finished plan
         Bytes idx, pay; std::string names; for (size_t i = 0; i < c.size(); i++) { put(idx, seg[i].first, 8); put(idx, pay.size(), 8); put(idx, crc32(&x[seg[i].first], seg[i].second - seg[i].first), 4); idx.push_back(c[i].c); put(idx, 0, 3); pay.insert(pay.end(), c[i].y.begin(), c[i].y.end()); names += char('0' + c[i].c); }
-        Bytes h = header(o.rev, 2, x, idx); h.insert(h.end(), idx.begin(), idx.end()); h.insert(h.end(), pay.begin(), pay.end()); if (h.size() < best.size()) { best = std::move(h); r.kind = 2; r.parts = c.size(); r.codecs = names; } };
+        Bytes h = header(o.rev, 2, x, idx); h.insert(h.end(), idx.begin(), idx.end()); h.insert(h.end(), pay.begin(), pay.end()); if (h.size() < best.size()) { best = std::move(h); r.kind = 2; r.parts = c.size(); r.codecs = names; r.tried = 0; } };
     // Section 4.1 dynamic program over 64 KiB boundaries. exact: real zstd-19 payloads; otherwise a zstd-3 proxy ranks the cuts.
     Plan cuts; std::vector<Cand> cut_enc;
     if (K <= 256 || o.exact) {

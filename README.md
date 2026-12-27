@@ -4,7 +4,7 @@
 
 EFEX, kayıpsız bir sıkıştırıcıdır. Çekirdeği bağlam karıştırmaya (context mixing) dayanır. Yalnız tamsayı kullanır, C++20 ile yazıldı ve CPU'da çalışır. Türkçe metinler, Markdown belgeleri, log ve CSV gibi kayıt verileri için tasarlandı. Hedefi en küçük çıktıdır; hız ikinci plandadır.
 
-> **Durum: araştırma prototipi (sürüm 3.1).** Sıkıştırma oranında ölçtüğümüz bütün rakiplerin önünde, ama güçlü bağlam karıştırıcılara karşı fark küçük. Hızda çok geride: açma yaklaşık 0,5 MB/sn (`-mid` ile yaklaşık 1 MB/sn), zstd'de yüzlerce MB/sn. Şifreleme standart **age v1** biçimindedir ve resmî age 1.4 ile iki yönde uyumludur. Dosya biçimi değişebilir.
+> **Durum: araştırma prototipi (sürüm 3.2).** Sıkıştırma oranında ölçtüğümüz bütün rakiplerin önünde. Küçük Markdown ve Türkçe belgelerde fark büyük (%9–10), büyük dosyalarda güçlü bağlam karıştırıcılara karşı küçük (%2–3). Hızda çok geride: açma yaklaşık 0,5 MB/sn (`-mid` ile yaklaşık 1 MB/sn), zstd'de yüzlerce MB/sn. Şifreleme standart **age v1** biçimindedir ve resmî age 1.4 ile iki yönde uyumludur. Dosya biçimi değişebilir.
 
 ## Sonuçlar
 
@@ -12,9 +12,12 @@ Bütün dosyalar ayar sırasında hiç kullanılmamış, ayrılmış test kümes
 
 | Küme | zstd‑19 | Brotli‑11 | xz‑9e | PPMd o6 | zpaq ‑m5 | kanzi ‑l9 | **EFEX** | En iyi rakibe göre |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| 139 ayrı Markdown dosyası, 3,07 MB | 1.005.970 | 906.887 | 997.336 | 847.574 | 964.710 | 881.108 | **836.429** | −%1,3 |
-| 5 birleşik Markdown deposu, 5,05 MB | 1.122.188 | 1.069.691 | 1.091.692 | 1.025.989 | 870.683 | 900.237 | **846.766** | −%2,7 |
-| 14 dosya: log, CSV, Silesia, Türkçe Vikipedi; 12,3 MB | 2.980.901 | 2.759.113 | 2.722.856 | 2.516.183 | 2.167.612 | 2.181.879 | **2.114.943** | −%2,4 |
+| 139 ayrı Markdown dosyası, 3,07 MB | 1.005.970 | 906.887 | 997.336 | 847.574 | 964.710 | 881.108 | **773.620** | −%8,7 |
+| 170 Türkçe belge, 1,58 MB | 586.931 | 556.563 | 599.128 | 487.108 | — | — | **436.880** | −%10,3 |
+| 5 birleşik Markdown deposu, 5,05 MB | 1.122.188 | 1.069.691 | 1.091.692 | 1.025.989 | 870.683 | 900.237 | **846.466** | −%2,8 |
+| 14 dosya: log, CSV, Silesia, Türkçe Vikipedi; 12,3 MB | 2.980.901 | 2.759.113 | 2.722.856 | 2.516.183 | 2.167.612 | 2.181.879 | **2.115.570** | −%2,4 |
+
+İlk iki satırdaki büyük farkın kaynağı **gömülü önbilgi** (kodek 10). EFEX'in içinde 64 KiB'lik iki dilli bir başlangıç metni var; 256 KiB'a kadar olan parçalar, bu metinle eğitilmiş modelin bir kopyasından başlar. Bu, Brotli'nin gömülü sözlüğüne benzer bir yöntem. Adil kıyas için zstd‑19'a aynı metni sözlük olarak verdik: EFEX Markdown'da yine %20,1 (967.970'e karşı), Türkçe belgelerde %20,2 (547.371'e karşı) daha küçük. Dosya bazında EFEX, 139 Markdown dosyasının 136'sında ve 170 Türkçe belgenin 168'inde en iyi; 3.1'de bu sayı Markdown'da 62/139'du. zpaq ve kanzi Türkçe belgelerde ölçülmedi.
 
 Kurulu bir Türkçe modelle (`-m`), kısa belge ve mesajlarda kazanç büyüyor. Modelin boyutu aşağıdaki sayılara dahil değil, çünkü bir kez kurulur.
 
@@ -25,7 +28,9 @@ Kurulu bir Türkçe modelle (`-m`), kısa belge ve mesajlarda kazanç büyüyor.
 
 **Dürüst notlar**
 
-- 139 ayrı Markdown dosyasının yalnız 62'sinde EFEX tek başına en iyiydi. Toplamdaki öncülük %1,3 ile dar.
+- Gömülü metin gerçek bir belge değil. Eğitim kümesindeki kelime ve kelime çifti sıklıklarından üretilmiş rastgele cümleler ve elle yazılmış Markdown iskeletlerinden oluşuyor; kaynak metinlerden cümle kopyalanmadı. Lisansı temiz olsun diye seçildi; gerçek metin ayar kümesinde 1 puan daha iyiydi.
+- Gömülü model ilk kullanımda 64 KiB üzerinde eğitilir. Bu, küçük bir dosyanın açılmasına yaklaşık 0,5 saniye ekler. Eğitilmiş hâl önbelleğe yazılır (yaklaşık 12 MiB, `~/.cache/efex`); sonraki açılışlar 0,2 saniyeye iner. `EFEX_CACHE=off` önbelleği kapatır. Önbellek dosyası bozuksa yok sayılır ve model yeniden eğitilir.
+- Büyük dosyalarda öncülük hâlâ dar (%2–3).
 - Rakiplerin hızı ölçülmedi. Burada yalnız boyut karşılaştırılıyor.
 - Mesaj testi Tatoeba çeviri cümleleriyle yapıldı, gerçek sohbetlerle değil.
 - Ayrıntılar, olumsuz bulgular ve sınırlar: [`EFEX31_EK.md`](EFEX31_EK.md).
@@ -39,7 +44,9 @@ Kurulu bir Türkçe modelle (`-m`), kısa belge ve mesajlarda kazanç büyüyor.
 - **Güvenli okuyucu:** CRC, ofset, pencere ve kanonik sonlandırma denetlenir. Testlerde bozuk dosyalar ya reddedildi ya da yine doğru çıktı verdi.
 - **EFEX 3.0 uyumu:** `-rev1` ile üretilen dosyalar, 3.0 Python referansıyla bayt bayt aynıdır.
 - **Şifreleme:** sıkıştırılmış dosya, standart bir age v1 dosyasının içine konur. Kendi kripto tasarımı yoktur: libsodium üzerinde X25519 anahtar ve scrypt parola kullanılır. 92 resmî C2SP test vektörü geçti. Resmî `age` ile her iki yönde açılıyor; yanlış anahtar, yanlış parola ve bozuk dosya reddediliyor.
-- **Profiller:** `-mid` 6 bağlamlı modeldir (kodek 9); yaklaşık 2 kat hızlıdır, çıktısı %2–11 büyüktür. 1 MiB'den büyük dosyalar varsayılan olarak 1 MiB'lik bağımsız parçalara bölünür ve paralel açılır; `-solid` bunu kapatır. Markdown satır türü bağlamı (başlık, liste, tablo sütunu, kod bloğu) küçük Markdown dosyalarında %0,5 kazandırır.
+- **Profiller:** `-mid` 6 bağlamlı modeldir (kodek 9); yaklaşık 2 kat hızlıdır, çıktısı %2–11 büyüktür. 1 MiB'den büyük dosyalar varsayılan olarak 1 MiB'lik bağımsız parçalara bölünür ve paralel açılır; `-solid` bunu kapatır. Markdown satır türü bağlamı (başlık, liste, tablo sütunu, kod bloğu) metin parçalarında açılır ve küçük Markdown dosyalarında %0,5 kazandırır.
+- **Gömülü önbilgi (kodek 10):** 64 KiB'lik sentetik iki dilli metin, binary'nin içinde zstd ile sıkıştırılmış olarak durur (27,6 KB). 256 KiB'a kadar olan parçalar onunla ısıtılmış bir modelden başlar. Model dosyası gerekmez.
+- **Uzun tekrar ayıklama (kind 3):** birden çok parçaya bölünen dosyalarda, kaynağı daha önceki bir parçada olan 64 bayttan uzun tekrarlar referansa çevrilir. Parçalar yine bağımsız ve paralel açılır; referanslar en sonda bellek kopyasıyla çözülür. Yalnız metin parçalarında çalışır, çünkü ikili kayıt verisinde hizayı bozup oranı düşürüyordu. 8 MB'lık bir Markdown derlemesinde 1.389.238 bayttan 1.261.076 bayta indi (−%9,2). Bu dosya eğitim kümesinden geliyor; ayrılmış 5 MB'lık Markdown derlemesinde tekrar azdı ve ayıklama hiç devreye girmedi. `-nodedup` kapatır.
 
 ## Derleme ve kullanım
 
@@ -55,6 +62,7 @@ efex d cikti.efx geri.md                     # aç
 efex c -m model.efx girdi.txt cikti.efx      # kurulu modelle; açarken de aynı -m gerekir
 efex c -fast ...                             # yalnız zstd ve D1/D2; hızlı açılır
 efex c -mid ...                              # 6 bağlamlı model, yaklaşık 2 kat hızlı
+efex c -solid ...                            # tek parça: en küçük çıktı, paralel açma yok
 efex keygen anahtar.txt                      # X25519 anahtarı; ekrana açık anahtarı yazar
 efex c -r age1... girdi.md cikti.age         # sıkıştır ve şifrele; açarken: efex d -i anahtar.txt cikti.age geri.md
 efex c -p girdi.md cikti.age                 # parolayla (EFEX_PASSPHRASE ya da terminalden sorar)
@@ -73,13 +81,13 @@ python tests/age_vectors.py <CCTV age/testdata> build/efex          # age test v
 bash tests/age_interop.sh                                           # resmî age ile iki yönlü deneme
 ```
 
-Aynı tablo özetleri ve altın vektörler üç ortamda doğrulandı: GCC x86‑64, MSVC x86‑64 ve Clang ARM64 (QEMU).
+3.2'nin tablo özetleri ve altın vektörleri GCC x86‑64 ve MSVC x86‑64'te birebir aynı çıktı. 3.1 vektörleri ayrıca Clang ARM64'te (QEMU) doğrulanmıştı; 3.2 için ARM64 denemesi bu makinede QEMU kurulamadığı için yapılamadı.
 
 ## Yapılmayanlar
 
 - Kuantum sonrası hibrit age anahtarları (ML-KEM-768 + X25519; age 1.4'ün varsayılanı) ve ASCII armor. Şimdilik klasik anahtar için `age-keygen -pq=false` kullanılmalı.
 - Windows derlemesinde şifreleme (libsodium henüz yalnız Linux/WSL derlemesinde bağlı).
-- Hızlı çözme profili ve parçaları paralel çözme.
+- zstd düzeyinde hız. Bağlam karıştırmada her bit sırayla tahmin edildiği için ince ayarla buraya yaklaşılamıyor; denenen yollar `EFEX31_EK.md` §9'da.
 - Flutter/Rust bağlantısı, gerçek telefon ve ESP32 ölçümleri.
 - 24 saatlik fuzz testi.
 
@@ -90,7 +98,7 @@ Aynı tablo özetleri ve altın vektörler üç ortamda doğrulandı: GCC x86‑
 
 EFEX is a lossless compressor built on integer-only context mixing. It is written in C++20 and runs on the CPU. It is tuned for Turkish text, Markdown documents and record-like data such as logs and CSV. It aims for the smallest output and accepts low speed to get there.
 
-> **Status: research prototype (version 3.1).** On compression ratio it is ahead of every compressor we measured, but only narrowly against strong context-mixing tools. It is much slower: about 0.5 MB/s to decompress (about 1 MB/s with `-mid`), against hundreds of MB/s for zstd. Encryption uses the standard **age v1** format and works both ways with the reference age 1.4. The file format may change.
+> **Status: research prototype (version 3.2).** On compression ratio it is ahead of every compressor we measured. The lead is large on small Markdown and Turkish documents (9–10%) and small on large files against strong context-mixing tools (2–3%). It is much slower: about 0.5 MB/s to decompress (about 1 MB/s with `-mid`), against hundreds of MB/s for zstd. Encryption uses the standard **age v1** format and works both ways with the reference age 1.4. The file format may change.
 
 ## Results
 
@@ -98,9 +106,12 @@ Every file comes from a held-out test set that was never used for tuning. Reposi
 
 | Set | zstd‑19 | Brotli‑11 | xz‑9e | PPMd o6 | zpaq ‑m5 | kanzi ‑l9 | **EFEX** | vs. best rival |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| 139 separate Markdown files, 3.07 MB | 1,005,970 | 906,887 | 997,336 | 847,574 | 964,710 | 881,108 | **836,429** | −1.3% |
-| 5 concatenated Markdown repositories, 5.05 MB | 1,122,188 | 1,069,691 | 1,091,692 | 1,025,989 | 870,683 | 900,237 | **846,766** | −2.7% |
-| 14 files: logs, CSV, Silesia, Turkish Wikipedia; 12.3 MB | 2,980,901 | 2,759,113 | 2,722,856 | 2,516,183 | 2,167,612 | 2,181,879 | **2,114,943** | −2.4% |
+| 139 separate Markdown files, 3.07 MB | 1,005,970 | 906,887 | 997,336 | 847,574 | 964,710 | 881,108 | **773,620** | −8.7% |
+| 170 Turkish documents, 1.58 MB | 586,931 | 556,563 | 599,128 | 487,108 | — | — | **436,880** | −10.3% |
+| 5 concatenated Markdown repositories, 5.05 MB | 1,122,188 | 1,069,691 | 1,091,692 | 1,025,989 | 870,683 | 900,237 | **846,466** | −2.8% |
+| 14 files: logs, CSV, Silesia, Turkish Wikipedia; 12.3 MB | 2,980,901 | 2,759,113 | 2,722,856 | 2,516,183 | 2,167,612 | 2,181,879 | **2,115,570** | −2.4% |
+
+The large lead in the first two rows comes from the **built-in prior** (codec 10). EFEX carries 64 KiB of bilingual starting text, and every part up to 256 KiB starts from a copy of a model trained on it. This is similar in spirit to Brotli's built-in dictionary. For a fair comparison we gave zstd‑19 the same text as a dictionary: EFEX is still 20.1% smaller on Markdown (against 967,970) and 20.2% smaller on Turkish documents (against 547,371). File by file, EFEX is best on 136 of 139 Markdown files and 168 of 170 Turkish documents; in 3.1 it was best on 62 of the 139. zpaq and kanzi were not run on the Turkish documents.
 
 With an installed Turkish model (`-m`), the gain grows on short documents and messages. The model's own size is not counted below, because it is installed once.
 
@@ -111,7 +122,9 @@ With an installed Turkish model (`-m`), the gain grows on short documents and me
 
 **Honest notes**
 
-- EFEX was the single best compressor on only 62 of the 139 separate Markdown files. Its overall lead there is a narrow 1.3%.
+- The built-in text is not a real document. It is random sentences generated from word and word-pair frequencies of the training set, plus hand-written Markdown skeletons; no sentence of any source was copied. It was chosen so that its licence is clean; real text did one point better on the tuning set.
+- The built-in model is trained on 64 KiB on first use, which adds about 0.5 s to opening a small file. The trained state is then cached (about 12 MiB, `~/.cache/efex`), and later opens take about 0.2 s. `EFEX_CACHE=off` disables the cache. A damaged cache file is ignored and the model is trained again.
+- On large files the lead is still narrow (2–3%).
 - Rival speeds were not measured. These tables compare size only.
 - The message test uses Tatoeba translation sentences, not real chat.
 - Details, negative findings and limits are in [`EFEX31_EK.md`](EFEX31_EK.md) (Turkish).
@@ -125,7 +138,9 @@ With an installed Turkish model (`-m`), the gain grows on short documents and me
 - **Bounded reader:** checks CRCs, offsets, the window size and canonical termination. In testing, corrupted files were either rejected or still decoded correctly.
 - **EFEX 3.0 compatibility:** files written with `-rev1` are byte-identical to the 3.0 Python reference.
 - **Encryption:** the compressed file is placed inside a standard age v1 file. There is no home-made cryptography: X25519 keys and scrypt passphrases are built on libsodium. All 92 C2SP test vectors pass. Files open both ways with the reference `age`, and wrong keys, wrong passphrases and damaged files are rejected.
-- **Profiles:** `-mid` is a six-context model (codec 9), about twice as fast with 2–11% larger output. Files over 1 MiB are split by default into independent 1 MiB parts that decode in parallel; `-solid` turns this off. A Markdown line-kind context (heading, list, table column, code block) gains 0.5% on small Markdown files.
+- **Profiles:** `-mid` is a six-context model (codec 9), about twice as fast with 2–11% larger output. Files over 1 MiB are split by default into independent 1 MiB parts that decode in parallel; `-solid` turns this off. A Markdown line-kind context (heading, list, table column, code block) is used on text parts and gains 0.5% on small Markdown files.
+- **Built-in prior (codec 10):** 64 KiB of synthetic bilingual text, stored zstd-compressed inside the binary (27.6 KB). Parts up to 256 KiB start from a model warmed on it. No model file is needed.
+- **Long-range dedup (kind 3):** in files split into several parts, repeats longer than 64 bytes whose source lies in an earlier part become references. Parts still decode independently and in parallel; references are resolved at the end with memory copies. It runs on text parts only, because on binary record data it broke the alignment and cost ratio. On an 8 MB Markdown collection it went from 1,389,238 to 1,261,076 bytes (9.2% smaller). That file comes from the training set; the held-out 5 MB Markdown collection had few repeats and dedup did not trigger. `-nodedup` turns it off.
 
 ## Build and use
 
@@ -141,6 +156,7 @@ efex d out.efx back.md                  # decompress
 efex c -m model.efx in.txt out.efx      # with an installed model; decoding needs the same -m
 efex c -fast ...                        # zstd and D1/D2 only; fast to decode
 efex c -mid ...                         # six-context model, about twice as fast
+efex c -solid ...                       # one part: smallest output, no parallel decoding
 efex keygen key.txt                     # X25519 key; prints the public key
 efex c -r age1... in.md out.age         # compress and encrypt; decrypt with: efex d -i key.txt out.age back.md
 efex c -p in.md out.age                 # passphrase (EFEX_PASSPHRASE, or asked on the terminal)
@@ -159,13 +175,13 @@ python tests/age_vectors.py <CCTV age/testdata> build/efex           # age test 
 bash tests/age_interop.sh                                            # two-way test against the reference age
 ```
 
-The same table fingerprints and golden vectors were verified in three environments: GCC x86‑64, MSVC x86‑64 and Clang ARM64 (QEMU).
+The 3.2 table fingerprints and golden vectors are identical under GCC x86‑64 and MSVC x86‑64. The 3.1 vectors were also verified on Clang ARM64 (QEMU); for 3.2 the ARM64 run could not be repeated because QEMU could not be installed on this machine.
 
 ## Not done yet
 
 - Post-quantum hybrid age keys (ML-KEM-768 + X25519, the age 1.4 default) and ASCII armor. For now, use `age-keygen -pq=false` for a classic key.
 - Encryption in the Windows build (libsodium is linked only in the Linux/WSL build so far).
-- A fast decoding profile and parallel decoding of parts.
+- zstd-level speed. Context mixing predicts every bit in sequence, so tuning cannot get close; the approaches tried are in `EFEX31_EK.md` §9.
 - Flutter/Rust bindings and measurements on real phones and ESP32.
 - A 24-hour fuzzing run.
 

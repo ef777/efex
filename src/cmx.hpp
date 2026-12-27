@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <type_traits>
 #include <memory>
 #include <stdexcept>
 #include <vector>
@@ -186,6 +187,21 @@ template <bool FAST> struct ModelT {
     }
 
     u32 page[NC]{};
+    // Every member, for the state cache (cmx_state below). Keep in step with the declarations above.
+    template <class F> void visit(F&& f) {
+        f(pos); f(hist); f(c0); f(c4); f(c8); f(bc); f(bits); f(table); f(mask); f(h); f(sl); f(sm); f(word); f(word1); f(wlen); f(lead);
+        f(field); f(foff); f(fhash); f(prevF); f(curF); f(mdl); f(lpos); f(pipes); f(fence); f(lhead); f(mt); f(mmask); f(mptr); f(mlen); f(mm);
+        f(mctx); f(mbit); f(mt2); f(in); for (auto& v : w) f(v); f(sel); f(o1); f(st1); f(w2); f(sel2); f(a1); f(a2); f(a3); f(px); f(pr); f(nbits);
+        f(hits); f(rec); f(mdv); f(page); }
+    // Indices that a damaged state could push out of range; checked after loading.
+    bool sane() const { const size_t T = table.size(); if (T != (size_t(1) << bits) || mask != T - 1 || pos + 8 > hist.size() || bc < 0 || bc > 7) return false;
+        for (int i = 0; i < NC; i++) if (sl[i] >= T || (page[i] | 63) >= T) return false;
+        if (mbit < -1 || mbit > 1) return false;
+        if (mptr >= hist.size() || (mmask + 1) != mt.size() || mt.size() != mt2.size() || field >= prevF.size() || prevF.size() != 256 || curF.size() != 256) return false;
+        for (u32 v : mt) if (v > pos) return false; for (u32 v : mt2) if (v > pos) return false;
+        for (const AMap* a : {&mm, &a1, &a2, &a3}) if (a->idx >= a->t.size()) return false;
+        for (int k = 0; k < NS; k++) if ((size_t(sel[k]) + 1) * NW > w[k].size()) return false;
+        return sel2 < 256 && c0 >= 1 && c0 < 256 && rec <= 1024 && mdv <= 1; }
     Slot* find(u32 ix, u16 ck) {
         if (!ck) ck = 1;
         Slot* a = &table[ix]; if (a->chk == ck) return a;
@@ -290,8 +306,9 @@ template <bool FAST> struct ModelT {
 #endif
         const u32 c2 = c4 >> 8 & 0xff;
         sel[0] = (u32(hits) * 8 + u32(bc)) * 8 + (mbit < 0 ? 0 : 1 + std::min(mq / 4, 6u));
+        if constexpr (!FAST) {  // codec 9 has one weight set
         sel[1] = T_(12, 0) ? (mdl * 4 + (wlen == 0 ? 0 : wlen < 4 ? 1 : wlen < 7 ? 2 : 3)) * 8 + u32(bc) : c2 + 256 * (wlen == 0 ? 0 : wlen < 4 ? 1 : wlen < 7 ? 2 : 3);
-        sel[2] = rec ? (pos % rec) % 256 * 8 + u32(bc) : (std::min(field, 31u) * 8 + std::min(foff, 7u)) * 8 + u32(bc);
+        sel[2] = rec ? (pos % rec) % 256 * 8 + u32(bc) : (std::min(field, 31u) * 8 + std::min(foff, 7u)) * 8 + u32(bc); }
         EFEX_TICK(5);
         i32 acc = 0; sel2 = c0;
         for (int m = 0; m < NS; m++) {
@@ -347,6 +364,15 @@ struct Decoder { u32 lo = 0, hi = 0xffffffffu, x = 0; const u8* p; const u8* e; 
         while (!((lo ^ hi) >> 24)) { lo <<= 8; hi = hi << 8 | 255; x = x << 8 | next(); used++; } return y; }
     bool canonical(size_t len) const { u32 v; const int k = Encoder::tail(lo, hi, v); return x == v && len == used + size_t(k); } };
 
+// State cache: a model trained on a fixed text, written to disk once and read back with every size checked against a
+// freshly built model of the same shape, then a CRC and the index checks in sane(). Any mismatch means: retrain.
+struct StateIO { std::vector<u8>* out = nullptr; const u8* in = nullptr; size_t left = 0; bool ok = true;
+    void raw(void* p, size_t n) { if (out) { const u8* q = static_cast<const u8*>(p); out->insert(out->end(), q, q + n); } else if (ok && n <= left) { memcpy(p, in, n); in += n; left -= n; } else ok = false; }
+    template <class T> void operator()(T& v) { static_assert(std::is_trivially_copyable_v<T>); raw(&v, sizeof v); }
+    template <class T> void operator()(std::vector<T>& v) { u64 n = v.size(); raw(&n, 8); if (n != v.size()) { ok = false; return; } raw(v.data(), n * sizeof(T)); }
+    void operator()(AMap& a) { (*this)(a.t); (*this)(a.idx); int l = a.lim; (*this)(l); if (l != a.lim) ok = false; } };
+template <class M> inline std::vector<u8> state_save(M& m) { std::vector<u8> o; StateIO io; io.out = &o; m.visit(io); return o; }
+template <class M> inline bool state_load(M& m, const u8* d, size_t n) { StateIO io; io.in = d; io.left = n; m.visit(io); return io.ok && io.left == 0 && m.sane(); }
 template <class M> inline void model_train(M& m, const u8* d, size_t n) { for (size_t i = 0; i < n; i++) for (int k = 7; k >= 0; k--) m.update(d[i] >> k & 1); }
 template <class M> inline Bytes encode_with(M& m, const u8* d, size_t n) { Bytes o; Encoder e(o);
     for (size_t i = 0; i < n; i++) for (int k = 7; k >= 0; k--) { int y = d[i] >> k & 1; e.bit(y, u32(m.pr)); m.update(y); }
@@ -362,9 +388,13 @@ inline u32 find_record(const u8* d, size_t n) {
     for (u32 r = 2; r <= 1024; r++) { u32 k = 0; for (size_t i = 1024; i < m; i++) k += q[i] == q[i - r]; hit[r] = k; sum += k; cnt++; if (k > best) best = k, arg = r; }
     for (u32 r = 2; r < arg; r++) if (arg % r == 0 && hit[r] * 100 >= best * 97) { arg = r; break; }
     return best * cnt * 10 > sum * 13 ? arg : 0; }
+// Text test for the Markdown line context (flag bit 11): tabs, line ends, printable ASCII and UTF-8 bytes make up at least
+// 90% of a sample. Binary data keeps the sparse context of EFEX 3.1, which suits it better.
+inline bool looks_text(const u8* d, size_t n) { const size_t m = std::min<size_t>(n, 65536); if (!m) return true; size_t t = 0, nl = 0; const u8* q = d + (n - m) / 2;
+    for (size_t i = 0; i < m; i++) { const u8 c = q[i]; t += (c >= 32 && c < 127) || c == 9 || c == 10 || c == 13 || c >= 0x80; nl += c == 10; } return t * 10 >= m * 9 && (m < 256 || nl > 0); }
 // Payload: u16le = record length (bits 0-10) | flags << 11, then the range coded bytes.
 template <class M = Model> inline Bytes cmx_encode_r(const u8* d, size_t n, u32 rec, u32 flags = 1) { auto m = std::make_unique<M>(n, M::pick_bits(n), rec, flags); const u32 f = rec | flags << 11; Bytes y{u8(f), u8(f >> 8)}, b = encode_with(*m, d, n); y.insert(y.end(), b.begin(), b.end()); return y; }
-template <class M = Model> inline Bytes cmx_encode(const Bytes& x, u32 sc = 1) {
+template <class M = Model> inline Bytes cmx_encode(const Bytes& x, int sc = -1) { if (sc < 0) sc = looks_text(x.data(), x.size());
     const u32 r = find_record(x.data(), x.size()); if (!r) return cmx_encode_r<M>(x.data(), x.size(), 0, sc);
     size_t a = 0, b = 0; const size_t k = std::min<size_t>(x.size(), 32768); // three samples; a full comparison when they are close
     for (int i = 0; i < 3; i++) { const u8* q = x.data() + (x.size() - k) / 2 * size_t(i); a += cmx_encode_r<M>(q, k, r, sc).size(); b += cmx_encode_r<M>(q, k, 0, sc).size(); }
