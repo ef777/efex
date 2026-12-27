@@ -1,0 +1,3 @@
+ek_tr.md                            13098 B    5411 tok  ideal      3284 B  2.006 bpb    99.6 tok/s
+report_tr.md                        12880 B    5109 tok  ideal      2713 B  1.685 bpb   114.5 tok/s
+TOPLAM 25978 B -> 5997 B (1.847 bpb), 0.26 KB/s

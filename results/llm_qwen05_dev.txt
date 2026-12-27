@@ -1,0 +1,11 @@
+apache32k.log                       32768 B   15237 tok  ideal       622 B  0.152 bpb    67.0 tok/s
+dickens64k.txt                      65536 B   17618 tok  ideal      9352 B  1.142 bpb    76.2 tok/s
+golang__wiki_00.md                   2339 B     552 tok  ideal       253 B  0.866 bpb   110.3 tok/s
+golang__wiki_01.md                   3941 B     957 tok  ideal       380 B  0.770 bpb   102.2 tok/s
+golang__wiki_02.md                   5743 B    1454 tok  ideal       312 B  0.434 bpb    92.6 tok/s
+golang__wiki_03.md                   2036 B     540 tok  ideal       207 B  0.812 bpb   100.7 tok/s
+trdoc_0.txt                          8584 B    2614 tok  ideal      1522 B  1.418 bpb    77.1 tok/s
+trdoc_1.txt                         18358 B    5613 tok  ideal      2767 B  1.206 bpb    91.1 tok/s
+trdoc_2.txt                         13915 B    4102 tok  ideal      2568 B  1.477 bpb    92.0 tok/s
+trdoc_3.txt                          5296 B    1807 tok  ideal       988 B  1.492 bpb   108.8 tok/s
+TOPLAM 158516 B -> 18970 B (0.957 bpb), 0.24 KB/s
