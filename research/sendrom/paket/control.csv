@@ -1,0 +1,5 @@
+input,prime,n,block,w,L,seed,start8,step8,mode,learn,blocks,label_bits,forward,back,rounds,left,right,join,exact,retry,bpb,seconds,sha256_ok,equal,per_round
+../base/test_prose.md,-,29422,96,4,32,1,24,8,2,2,307,243972,31808,258,6,0,0,0,307,0,8.71892,2.33151,1,1,0/0/0/0/0/307/
+../base/test_prose.md,../base/prime2.md,29422,96,4,32,1,64,8,2,2,307,235376,30710,43,1,0,0,0,307,0,8.36191,0.73503,1,1,307/
+../base/chunk20k.md,-,20000,96,4,32,1,24,8,2,2,209,165852,21650,186,6,0,0,0,209,0,8.73440,1.61970,1,1,0/0/0/0/0/209/
+../base/chunk20k.md,../base/prime_tr.md,20000,96,4,32,1,64,8,2,2,209,160000,20896,31,1,0,0,0,209,0,8.37080,0.82206,1,1,209/

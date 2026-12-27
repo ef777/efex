@@ -25,6 +25,7 @@ static int usage() { std::cerr <<
     "efex d [-m model.efx] [-s store] [-j N] [-f] [-i identity.txt] [-p] in out\n"
     "efex keygen [-classic] identity.txt  (post-quantum ML-KEM-768 + X25519 key, or X25519 with -classic; prints the public key)\n"
     "efex t file... | efex l file | efex b file...\n"
+    "efex version\n"
     "efex s store files...   (add documents to a shared store)\n"
     "efex mc [-m model.efx] [-k K] lines.txt out.efm | efex mx [-m model.efx] in.efm lines.txt\n"
     "  each line is a message; -k K: both ends learn every K messages (adaptive, records name their epoch)\n"
@@ -44,7 +45,9 @@ static std::string ask_passphrase(const char* prompt) {
 static std::vector<std::string> key_lines(const std::string& p) { std::vector<std::string> o; std::string t; std::ifstream f(p); if (!f) throw Error("cannot read " + p);
     while (std::getline(f, t)) { while (!t.empty() && (t.back() == '\r' || t.back() == ' ')) t.pop_back(); if (!t.empty() && t[0] != '#') o.push_back(t); } return o; }
 
+constexpr const char* EFEX_VERSION = "3.4";
 int main(int c, char** v) { try {
+    if (c == 2 && (std::string(v[1]) == "version" || std::string(v[1]) == "--version")) { std::cout << "efex " << EFEX_VERSION << "\n"; return 0; }
     if (c < 3) return usage(); std::string cmd = v[1]; Options o; Limits L; bool force = false, pass = false, classic = false; size_t kk = 0; Bytes prior; std::vector<std::string> a, rec, ids; std::unique_ptr<Store> store;
     for (int i = 2; i < c; i++) { std::string s = v[i]; const bool more = i + 1 < c;
         if (s == "-fast") o.archive = false; else if (s == "-mid") o.mid = true; else if (s == "-solid") o.part = PART2; else if (s == "-nodedup") o.dedup = false; else if (s == "-part" && more) o.part = size_t(std::clamp(atoi(v[++i]), 64, 16384)) * 1024 / GRID * GRID; else if (s == "-full") o.full = true; else if (s == "-rev1") o.rev = 1, o.exact = true; else if (s == "-exact") o.exact = true; else if (s == "-f") force = true;
