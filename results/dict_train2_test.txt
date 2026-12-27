@@ -1,0 +1,16 @@
+corpus/test/md 139 dosya, 124 temiz; 3067214 bayt; 2889925 temiz bayt
+  zstd19+tr      hepsi   1001587  temiz    951277    358.5 MB/s
+  zstd19+md      hepsi    922348  temiz    875591    354.6 MB/s
+  zstd19+tr+md   hepsi    951023  temiz    903486    322.2 MB/s
+  zstd19         hepsi   1005970  temiz    955086    414.0 MB/s
+  brotli11       hepsi    906887  temiz    861312    210.2 MB/s
+  xz9e           hepsi    997336  temiz    946348     41.1 MB/s
+  ppmd6          hepsi    847574  temiz    802533      5.4 MB/s
+corpus/test/docs 170 dosya, 158 temiz; 1584096 bayt; 1552650 temiz bayt
+  zstd19+tr      hepsi    471070  temiz    461624    308.9 MB/s
+  zstd19+md      hepsi    554204  temiz    541337    285.8 MB/s
+  zstd19+tr+md   hepsi    484108  temiz    474561    300.8 MB/s
+  zstd19         hepsi    586931  temiz    572729    358.6 MB/s
+  brotli11       hepsi    556563  temiz    543393    173.9 MB/s
+  xz9e           hepsi    599128  temiz    583828     31.6 MB/s
+  ppmd6          hepsi    487108  temiz    474860      4.7 MB/s

@@ -1,0 +1,11 @@
+ornek 2048 8388608
+corpus/test/md 139 dosya 3067214 bayt
+  zstd19+egitim112K    1003138     353.3 MB/s
+  zstd19+egitim256K    1001587     363.6 MB/s
+  zstd19+B2             958054     284.5 MB/s
+  brotli11              906887     208.9 MB/s
+corpus/test/docs 170 dosya 1584096 bayt
+  zstd19+egitim112K     483660     302.5 MB/s
+  zstd19+egitim256K     471070     311.7 MB/s
+  zstd19+B2             525614     292.6 MB/s
+  brotli11              556563     180.0 MB/s
