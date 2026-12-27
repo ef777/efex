@@ -76,6 +76,17 @@ Sıkıştırılmış dosya, standart bir age v1 dosyasının içine konur. Kendi
 - **Test vektörleri:** zırhsız 110 resmî C2SP vektörünün hepsi geçiyor.
 - **Uyum:** resmî `age` 1.4 ile iki yönde de açılıyor.
 
+## Hazır program
+
+[v3.5 sürümünde](https://github.com/ef777/efex/releases/tag/v3.5) derlenmiş programlar var; derlemeden kullanılabilir. İkisi de şifreleme desteğiyle derlendi ve AVX2'li 64 bit x86 işlemci ister (2013 ve sonrası Intel, 2015 ve sonrası AMD).
+
+| Dosya | Sistem |
+|---|---|
+| `efex-3.5-windows-x64.exe` | Windows 10/11, 64 bit |
+| `efex-3.5-linux-x86_64` | Linux, 64 bit, statik bağlı (kütüphane gerekmez) |
+
+`SHA256SUMS.txt` ile indirilen dosyayı doğrulayın. Windows ve Linux sürümleri aynı girdiden bayt bayt aynı dosyayı üretir.
+
 ## Derleme ve kullanım
 
 ```bash
@@ -125,6 +136,26 @@ Ayrılmış 50 sentetik saha dosyasında (her biri 13.824 bayt, 144 kayıt) orta
 | 29 eski kayıt, bağımsız değişimler | 3.328 | **592** |
 
 Karşılaştırma için: aynı dosyayı EFEX 3.4 tek başına 3.092 bayta, gönderici de eski kayıtları bildiğinde ortak depoyla 876–982 bayta sıkıştırıyor. Bu kazanç, alıcının kayıt şemasını ve değişim türlerini bilmesinden geliyor; genel dosyalar için geçerli değil. Değişim tanınan türün dışındaysa yeni alıcı belgenin yönteminden daha pahalı. Veriler sentetik. Ayrıntılar `REPORT.md` §4'te.
+
+## Araştırma: dil modeliyle sıkıştırma
+
+Küçük, açık lisanslı bir dil modeli (Qwen2.5-0.5B, Apache-2.0) işlemcide çalıştırılıp her baytın olasılığı ölçüldü. Ölçüm, modelin eğitiminden sonra yazılmış iki belgede yapıldı (`REPORT.md` ve `EFEX31_EK.md`'nin ilk 12.000'er karakteri, toplam 25.978 bayt).
+
+| Yöntem | Bayt |
+|---|---:|
+| PPMd6 | 10.019 |
+| EFEX 3.5 (kurulu Türkçe modelle) | 8.394 |
+| Dil modeli tek başına | 5.997 |
+| Dil modeli, 8 bit ağırlıklarla | 6.005 |
+| Dil modeli, 4 bit ağırlıklarla | 6.517 |
+| **CMX ile dil modelini birleştiren son karıştırıcı** | **5.893** |
+
+- **Kazanç:** dil modeli EFEX'ten yaklaşık %29 küçük çıktı veriyor; CMX ile karıştırmak buna %1,7 ekliyor.
+- **8 bit ağırlıklar** oranı neredeyse hiç bozmuyor (+%0,1); bu, her makinede aynı sonucu veren tamsayı bir çalıştırıcının önünü açıyor.
+- **Ürüne girmedi:** hız saniyede 0,15–0,27 KB; kayan noktalı olasılıklar makineler arasında bit bit aynı değil; iki uçta yaklaşık 1 GB'lık model gerekiyor.
+- **Yeni değil:** dil modeliyle sıkıştırma bilinen bir yöntem. Ölçüm yalnız iki belgede ve karıştırıcının ayarı aynı belgelerde seçildi.
+
+Kod: `research/llm_bits.py`, `research/llm_mix.py`, `research/cmxcost.cpp`, `research/extlab.cpp`. Sonuçlar: `results/llm_*.txt`.
 
 ## Sınırlar
 
@@ -214,6 +245,17 @@ The compressed file goes inside a standard age v1 file. There is no home-made cr
 - **Test vectors:** all 110 official unarmored C2SP vectors pass.
 - **Interoperability:** files open both ways with the reference `age` 1.4.
 
+## Prebuilt program
+
+The [v3.5 release](https://github.com/ef777/efex/releases/tag/v3.5) has compiled programs that run without building. Both include encryption and need a 64-bit x86 CPU with AVX2 (Intel from 2013, AMD from 2015).
+
+| File | System |
+|---|---|
+| `efex-3.5-windows-x64.exe` | Windows 10/11, 64-bit |
+| `efex-3.5-linux-x86_64` | Linux, 64-bit, statically linked (no libraries needed) |
+
+Check the download against `SHA256SUMS.txt`. The Windows and Linux builds produce the same bytes from the same input.
+
 ## Build and use
 
 ```bash
@@ -263,6 +305,26 @@ Mean bytes over 50 held-out synthetic field files (13,824 bytes, 144 records eac
 | 29 stale records, independent changes | 3,328 | **592** |
 
 For comparison: EFEX 3.4 alone compresses the same file to 3,092 bytes, and to 876–982 bytes with a shared store when the sender also knows the old records. The gain comes from the receiver knowing the record schema and the kinds of change; it does not carry over to general files. When a change is outside the recognised kinds, the new receiver costs more than the package's method. The data is synthetic. Details in `REPORT.md` §4.
+
+## Research: compression with a language model
+
+A small open language model (Qwen2.5-0.5B, Apache-2.0) was run on the CPU to measure the probability of every byte. The test used two documents written after the model was trained (the first 12,000 characters of `REPORT.md` and `EFEX31_EK.md`, 25,978 bytes in all).
+
+| Method | Bytes |
+|---|---:|
+| PPMd6 | 10,019 |
+| EFEX 3.5 (installed Turkish model) | 8,394 |
+| Language model alone | 5,997 |
+| Language model, 8-bit weights | 6,005 |
+| Language model, 4-bit weights | 6,517 |
+| **Final mixer combining CMX and the language model** | **5,893** |
+
+- **Gain:** the language model is about 29% smaller than EFEX; mixing in CMX adds 1.7%.
+- **8-bit weights** barely change the ratio (+0.1%), which makes an integer runtime with the same result on every machine possible.
+- **Not in the product:** speed is 0.15–0.27 KB/s; floating-point probabilities are not bit-identical across machines; both ends need a model of about 1 GB.
+- **Not new:** compression with language models is a known method. The test covers only two documents, and the mixer was tuned on them.
+
+Code: `research/llm_bits.py`, `research/llm_mix.py`, `research/cmxcost.cpp`, `research/extlab.cpp`. Results: `results/llm_*.txt`.
 
 ## Limits
 

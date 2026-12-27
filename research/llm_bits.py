@@ -10,6 +10,15 @@ from transformers import AutoModelForCausalLM, AutoTokenizer
 torch.set_num_threads(4)
 d = sys.argv[1]; W, C = 1024, 256
 tok = AutoTokenizer.from_pretrained(d); m = AutoModelForCausalLM.from_pretrained(d, torch_dtype=torch.float32); m.eval()
+import os
+QB, QG = int(os.environ.get('QUANT', '0')), int(os.environ.get('QGROUP', '0'))  # fake quantization: QB-bit symmetric, per row or per group of QG
+if QB:
+    with torch.no_grad():
+        for n, w in m.named_parameters():
+            if w.dim() != 2: continue
+            g = w.view(-1, QG) if QG else w; L = 2 ** (QB - 1) - 1
+            sc = g.abs().amax(1, keepdim=True).clamp_min(1e-12) / L; g.copy_((g / sc).round().clamp(-L, L) * sc)
+    print(f'quant {QB} bit, group {QG or "row"}', flush=True)
 V = m.config.vocab_size; TB = TN = 0; TT = 0.0
 for f in sys.argv[2:]:
     x = open(f, 'rb').read(); ids = tok(x.decode('utf-8'), add_special_tokens=False)['input_ids']

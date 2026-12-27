@@ -1,0 +1,8 @@
+quant 8 bit, group row
+report_tr.md                        12880 B    5109 tok  ideal      2715 B  1.686 bpb   107.4 tok/s
+ek_tr.md                            13098 B    5411 tok  ideal      3290 B  2.009 bpb   108.3 tok/s
+TOPLAM 25978 B -> 6005 B (1.849 bpb), 0.27 KB/s
+quant 4 bit, group 32
+report_tr.md                        12880 B    5109 tok  ideal      2944 B  1.829 bpb    79.7 tok/s
+ek_tr.md                            13098 B    5411 tok  ideal      3573 B  2.182 bpb    72.4 tok/s
+TOPLAM 25978 B -> 6517 B (2.007 bpb), 0.19 KB/s
