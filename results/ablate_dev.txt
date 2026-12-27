@@ -8,3 +8,14 @@ ABL= 8  0.693 s  0.76 MB/s  165 ns/bit
 ABL=16  0.728 s  0.72 MB/s  174 ns/bit
 ABL=31  0.292 s  1.80 MB/s  70 ns/bit
 ABL=15  0.314 s  1.67 MB/s  75 ns/bit
+
+CMXF (kodek 9 modeli), aynı koşullar:
+ABL= 0  1.14 MB/s  110 ns/bit
+ABL= 1  1.66 MB/s   75 ns/bit
+ABL= 2  1.31 MB/s   95 ns/bit
+ABL= 4  1.21 MB/s  103 ns/bit
+ABL= 8  1.44 MB/s   87 ns/bit
+ABL=16  1.49 MB/s   84 ns/bit
+ABL=31  3.09 MB/s   40 ns/bit
+Not: kapatmalar birbirinden bağımsız değil. Örneğin bağlam hesaplama kapalıyken hep aynı slotlar okunduğundan arama da ucuzlar.
+Bütün aşamalar kapalıyken bile CMXF en çok 3,1 MB/s; PPMd6 aynı dosyada 5,8 MB/s.
