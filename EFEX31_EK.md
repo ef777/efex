@@ -90,6 +90,7 @@ Ayar kararları `corpus/dev` üzerinde verildi; sonuçlar ayrılmış `corpus/te
 | Uyarlamalı mesaj kanalı (`-k`, `Channel`): kontrol noktalarında onaylanan mesajları öğrenen ortak model, CRC zinciri dönem etiketi, 16 MiB tablo, kompakt kayıt (1 bayt + `\n` sonlandırıcı) | 3000 mesaj: 63.062 → 54.086 (sabit) ve 37.363 (`-k 50`); uyarlanan zstd 93.931. Üst sınır her mesajdan sonra öğrenmek: aynı düzende −%1,4 daha. Kesik kompakt kayıtların %11'i, tek bit hatalarının %9'u yanlış metne açılıyor (sağlama toplamı yok; bütünlük taşıma katmanından) |
 | Geniş karma tablosu (yük bayrağı bit 12, yalnız tablo boyunu değiştirdiğinde): 700 KB üstü parçalarda 2^22 slota kadar | ayar kümesi 4 MB: −%0,62 (varsayılan), −%1,75 (`-solid`). Ayrılmış test: 5 Markdown deposu 846.466 → 841.056, 14 dosya 2.115.570 → 2.107.886. 5 MB açma belleği yaklaşık 550 MB. Eski dosyalar aynen açılıyor, Windows ve Linux aynı çıktıyı veriyor |
 | Yoğun karma tablosu: bayt başına 3 slot (CMX bayrak biti 13) ve gömülü önbilgide 2^19 slot (kodek 10 bayrak biti 12) | ayar: kodek 10 küçük dosyalar 2^17 → 2^19 −%1,71 (2^20 −%1,99). Ayrılmış test: 139 Markdown 773.620 → 768.012, 170 Türkçe belge 436.880 → 431.134, 5 Markdown deposu → 838.441, 14 dosya → 2.104.236. Küçük dosya açma 0,18 → 0,25 s (önbellek 12 → 37 MiB; CRC32 8'li dilimle hızlandırıldı) |
+| Kodek 11: kurulu model, yoğun tablo ve metinde Markdown satır bağlamı | ayar: 102.659 → 101.745 (−%0,89). Ayrılmış 170 Türkçe belge, `-m tr_genel_256k`: 382.331 → 379.163 |
 | Uzun tekrar ayıklama (kind 3), yalnız metin parçalarında | 8 MB Markdown (eğitim kümesinden): bkz. README. Ayrılmış Silesia birleşiminde devreye girmiyor, ayrılmış 5 MB Markdown'da tekrar az |
 | İki dilli kurulu model (`-m`, 256 KB) | 139 Markdown −%11,4 (modelsiz CMX'e göre), Türkçe belgelerde Türkçe modele göre +%5,4 |
 
@@ -109,6 +110,9 @@ Ayar kararları `corpus/dev` üzerinde verildi; sonuçlar ayrılmış `corpus/te
 | Dosya başına öğrenme hızı seçimi (kodlayıcı arar, bayrağa yazar) | en iyi ayar dosya bazında seçilse bile toplam yalnız −%0,09 |
 | 1 MiB parçaları gömülü metinle ısıtmak | Markdown ve Türkçede −%0,4–0,7, İngilizce düzyazı, log ve CSV'de +%0,25–0,72; toplam −%0,30 |
 | Küçük hatada karıştırıcı eğitimini atlamak | eşik 2000'de kullanıcı CPU süresi 12,46 → 11,75 s (yaklaşık −%6, gürültü ±0,7 s), boyut +%0,03 |
+| 4 yollu kova (2 yerine) | toplam −%0,14, kodlama yaklaşık %12 yavaş. Benimsenmedi |
+| Yoğun tabloyla 12. bağlam (dolaylı, seyrek, alan + kelime) | en iyisi toplam −%0,10. Benimsenmedi; bağlam eklemek doymuş görünüyor |
+| Sentetik mesaj önbilgisi (`corpus/synth_msg.py`, eğitim mesajlarının kelime çifti istatistiği) | 3000 mesaj sabit kipte 59.382 → 47.678, `-k 50` ile yalnız −%4, alan dışı mesajlarda etkisiz. Test ve eğitim mesajları aynı kaynaktan (Tatoeba) geldiği için gerçek sohbet kazancı belirsiz; ürüne konmadı |
 | Daha küçük parçalarla paralel açma (`-part 256`, `-part 128`; `results/test_paralel.txt`) | 5 MB Markdown: 853.876 → 923.803 (+%8,2) ve 963.486 (+%12,8); açma 13,97 s → 10,42 s. Başka bir yük altında hız kazancı kaybı karşılamadı |
 | PGO ve `-march=native` | 0,186 → 0,179 ve 0,184 MB/sn; fark yok |
 | 128 KiB sentetik gömülü metin | 64 KiB'a göre yalnız −%0,9 daha; eğitim süresi iki kat. Benimsenmedi |

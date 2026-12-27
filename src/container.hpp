@@ -23,7 +23,7 @@ inline u32 crc32(const u8* p, size_t n) { static const auto t = [] { std::vector
     for (; i < n; i++) c = T[(c ^ p[i]) & 255] ^ (c >> 8); return ~c; }
 inline u32 crc32(const Bytes& b) { return crc32(b.data(), b.size()); }
 struct Limits { u64 max_output = u64(1) << 30; u64 max_index = 1 << 20; u64 max_window = 8 << 20; unsigned threads = 4; const Bytes* prior = nullptr; };
-enum Codec : u8 { RAW, ZSTD, D1Z, D2Z, CM7, CMX, D1X, D2X, CMXP, CMXF, CMXB, NCODEC };
+enum Codec : u8 { RAW, ZSTD, D1Z, D2Z, CM7, CMX, D1X, D2X, CMXP, CMXF, CMXB, CMXQ, NCODEC };
 constexpr size_t GRID = 65536, PART1 = size_t(1) << 20, PART2 = size_t(1) << 24;
 
 inline Bytes zc(const Bytes& x, int level = 19) { Bytes y(ZSTD_compressBound(x.size())); size_t n = ZSTD_compress(y.data(), y.size(), x.data(), x.size(), level); if (ZSTD_isError(n)) throw Error("zstd encode"); y.resize(n); return y; }
@@ -41,6 +41,16 @@ inline Bytes prior_encode(const Bytes& t, const Bytes& x) { auto m = std::make_u
 inline Bytes prior_decode(const Bytes* t, const u8* d, size_t len, size_t n) { if (len < 4) throw Error("prior: short"); const u32 id = u32(d[0]) | u32(d[1]) << 8 | u32(d[2]) << 16 | u32(d[3]) << 24;
     if (!t || crc32(*t) != id) { char b[64]; snprintf(b, sizeof b, "prior: this file needs model %08x (-m)", id); throw Error(b); }
     auto m = std::make_unique<Model>(t->size() + n, Model::pick_bits(t->size() + n)); model_train(*m, t->data(), t->size()); return decode_with(*m, d + 4, len - 4, n); }
+// Codec 11: as codec 8 with the dense table and the Markdown line context on text. Payload: u32le model crc | u8 table bits |
+// u8 flags (bit 0: Markdown line context) | range coded bytes. The table size must follow the rule, so every stream has one spelling.
+inline int prior_bits(size_t t, size_t n) { return Model::pick_bits(2 * (t + n), Model::WIDE); }
+inline Bytes prior_encode2(const Bytes& t, const Bytes& x) { const int bits = prior_bits(t.size(), x.size()); const u32 fl = looks_text(x.data(), x.size());
+    auto m = std::make_unique<Model>(t.size() + x.size(), bits, 0, fl); model_train(*m, t.data(), t.size());
+    Bytes o; for (int k = 0; k < 4; k++) o.push_back(u8(crc32(t) >> (8 * k))); o.push_back(u8(bits)); o.push_back(u8(fl)); Bytes y = encode_with(*m, x.data(), x.size()); o.insert(o.end(), y.begin(), y.end()); return o; }
+inline Bytes prior_decode2(const Bytes* t, const u8* d, size_t len, size_t n) { if (len < 6) throw Error("prior: short"); const u32 id = u32(d[0]) | u32(d[1]) << 8 | u32(d[2]) << 16 | u32(d[3]) << 24;
+    if (!t || crc32(*t) != id) { char b[64]; snprintf(b, sizeof b, "prior: this file needs model %08x (-m)", id); throw Error(b); }
+    if (d[4] != prior_bits(t->size(), n) || d[5] > 1) throw Error("prior: table or flags");
+    auto m = std::make_unique<Model>(t->size() + n, d[4], 0, d[5]); model_train(*m, t->data(), t->size()); return decode_with(*m, d + 6, len - 6, n); }
 // Codec 10: CMX started from a model trained on the built-in prior B1. Payload as codec 5 (u16le record | flags << 11).
 // One trained model per table size and process; every part starts from a copy of it.
 #include "builtin_b1.inc"
@@ -83,7 +93,7 @@ inline Bytes decode_part(u8 c, const u8* d, size_t len, size_t n, const Limits& 
     case ZSTD: return zd(d, len, n, L, true); case D1Z: case D2Z: return num_inverse(zd(d, len, mid, L, false), c - 1, n);
     case CM7: return cm7<false>(d, len, n); case CMX: return cmx_decode(d, len, n); case CMXF: return cmx_decode<ModelFast>(d, len, n);
     case D1X: case D2X: { if (len < 4) throw Error("dx: short"); u64 t = u64(d[0]) | u64(d[1]) << 8 | u64(d[2]) << 16 | u64(d[3]) << 24; if (t > mid) throw Error("dx: length"); return num_inverse(cmx_decode(d + 4, len - 4, size_t(t)), c == D1X ? 1 : 2, n); }
-    case CMXP: return prior_decode(L.prior, d, len, n); case CMXB: return b1_decode(d, len, n);
+    case CMXP: return prior_decode(L.prior, d, len, n); case CMXQ: return prior_decode2(L.prior, d, len, n); case CMXB: return b1_decode(d, len, n);
     default: throw Error("unknown codec"); } }
 
 inline void put(Bytes& o, u64 v, int n) { for (int i = 0; i < n; i++) o.push_back(u8(v >> (8 * i))); }
@@ -164,7 +174,7 @@ inline Cand best_part(const Bytes& x, const Options& o, std::atomic<size_t>& tri
     if (!o.archive) return b;
     if (o.mid) { offer(CMXF); return b; }  // balanced profile: the six-context model only
     const bool primed = o.prior && x.size() <= PART1;
-    auto offer_prior = [&] { if (!primed) return; tried++; Bytes y = prior_encode(*o.prior, x); if (y.size() < b.y.size()) b = {CMXP, std::move(y)}; };
+    auto offer_prior = [&] { if (!primed) return; tried++; Bytes y = prior_encode2(*o.prior, x); if (y.size() < b.y.size()) b = {CMXQ, std::move(y)}; };
     if (o.full) { for (Codec c : {CMX, D1X, D2X}) offer(c); if (x.size() <= BMAX) offer(CMXB); offer_prior(); return b; }
     size_t z = zc(x, 3).size(), d1 = zc(num_forward(x, 1), 3).size(), d2 = zc(num_forward(x, 2), 3).size(), d = std::min(d1, d2);
     if (z * 100 > x.size() * 99 && d * 100 > x.size() * 99) { // near incompressible: try a 64 KiB CMX probe first

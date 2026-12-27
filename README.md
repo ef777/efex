@@ -23,7 +23,7 @@ Kurulu bir Türkçe modelle (`-m`), kısa belge ve mesajlarda kazanç büyüyor.
 
 | Küme | Kıyas | EFEX + model | Fark |
 |---|---:|---:|---:|
-| 170 Türkçe belge | zstd‑19 + aynı 256 KB metin sözlük: 493.195 | 382.331 | −%22,5 |
+| 170 Türkçe belge | zstd‑19 + aynı 256 KB metin sözlük: 493.195 | 379.163 | −%23,1 |
 | 600 kısa mesaj | zstd‑19 + eğitilmiş 256 KB sözlük: 16.809 | 7.833 | −%53,4 |
 
 **Dürüst notlar**
@@ -39,7 +39,7 @@ Kurulu bir Türkçe modelle (`-m`), kısa belge ve mesajlarda kazanç büyüyor.
 
 - **CMX:** 11 bağlamlı karıştırıcı. Bağlamlar: kelime (Türkçe `İ/ı` katlamalı), üst satırdaki alan, sütun, eşleşme modeli ve ikili kayıt uzunluğu. Ardından iki katmanlı karıştırma ve SSE.
 - **Planlayıcı:** dosyayı 64 KiB sınırlarında parçalar. Her parça için ham, zstd, D1/D2 sayı dönüşümü ve CMX arasından en küçüğünü seçer. Sonuç asla `zstd + 32 bayt`tan büyük olmaz.
-- **Kurulu model (kodek 8):** Türkçe metinle önceden eğitilmiş CMX. Dosya, modelin CRC'sini taşır. Model eksikse açmayı reddeder.
+- **Kurulu model (kodek 11; eski dosyalarda 8):** Türkçe metinle önceden eğitilmiş CMX. Dosya, modelin CRC'sini taşır. Model eksikse açmayı reddeder. Kodek 11 yoğun tabloyu ve metinde Markdown satır bağlamını kullanır; ayrılmış belgelerde kodek 8'e göre −%0,8.
 - **Mesaj kipi (`efex mc` / `efex mx`):** her satır bir mesajdır. Model dosyası verilmezse gömülü metin kullanılır.
   - *Sabit kip* (varsayılan): her mesaj aynı değişmez modelden başlar. Bir mesajın kaybolması ya da sıranın değişmesi diğerlerini bozmaz.
   - *Uyarlamalı kip* (`-k K`): iki uç her K mesajda bir, ikisinin de elindeki mesajları aynı sırayla öğrenir. Kütüphanede bu `Channel::learn` çağrısıdır ve alıcının onayladığı mesajlarla yapılır; kaybolan mesaj hiç öğrenilmez, bu yüzden iki model aynı kalır. Her kayıt dönemini, öğrenilen mesajların CRC zincirinden türeyen bir etiketle taşır; başka döneme ait kayıt reddedilir. Öğrenme 1 MiB'de durur.
@@ -141,7 +141,7 @@ With an installed Turkish model (`-m`), the gain grows on short documents and me
 
 | Set | Baseline | EFEX + model | Difference |
 |---|---:|---:|---:|
-| 170 Turkish documents | zstd‑19 + the same 256 KB text as dictionary: 493,195 | 382,331 | −22.5% |
+| 170 Turkish documents | zstd‑19 + the same 256 KB text as dictionary: 493,195 | 379,163 | −23.1% |
 | 600 short messages | zstd‑19 + a trained 256 KB dictionary: 16,809 | 7,833 | −53.4% |
 
 **Honest notes**
@@ -157,7 +157,7 @@ With an installed Turkish model (`-m`), the gain grows on short documents and me
 
 - **CMX:** a mixer with 11 contexts. They cover words (with Turkish `İ/ı` folding), the field one line above, the column, a match model and binary record length. Two mixing layers and SSE follow.
 - **Planner:** cuts the file at 64 KiB boundaries and picks the smallest of raw, zstd, D1/D2 numeric delta and CMX for each part. The output is never larger than `zstd + 32 bytes`.
-- **Installed model (codec 8):** CMX pre-trained on Turkish text. The file carries the model's CRC and is refused if the model is missing.
+- **Installed model (codec 11; 8 in older files):** CMX pre-trained on Turkish text. The file carries the model's CRC and is refused if the model is missing. Codec 11 uses the dense table and, on text, the Markdown line context: −0.8% against codec 8 on the held-out documents.
 - **Message mode (`efex mc` / `efex mx`):** every line is one message. Without a model file the built-in text is used.
   - *Fixed* (default): every message starts from the same immutable model, so losing or reordering a message never breaks the others.
   - *Adaptive* (`-k K`): every K messages both ends learn the messages they both hold, in the same order. In the library this is `Channel::learn`, called with the messages the receiver acknowledged; a lost message is never learnt, so the two models stay identical. Each record names its epoch by a tag of the CRC chain over the learnt messages, and records of another epoch are refused. Learning stops at 1 MiB.
