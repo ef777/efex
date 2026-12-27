@@ -29,6 +29,7 @@ static int usage() { std::cerr <<
     "efex s store files...   (add documents to a shared store)\n"
     "efex mc [-m model.efx] [-k K] lines.txt out.efm | efex mx [-m model.efx] in.efm lines.txt\n"
     "  each line is a message; -k K: both ends learn every K messages (adaptive, records name their epoch)\n"
+    "-m also takes a zstd dictionary (zstd --train); parts may then use zstd-19 with it (codec 14), also with -fast.\n"
     "-mid: six-context model, about twice as fast. -solid: one CMX part up to 16 MiB (default 1 MiB parts decode in parallel).\n"
     "Files over one part: long repeats across parts become references first (-nodedup turns this off).\n"
     "-p reads the passphrase from EFEX_PASSPHRASE or asks on the terminal. Encrypted output is a standard age v1 file.\n"; return 2; }
@@ -48,10 +49,11 @@ static std::vector<std::string> key_lines(const std::string& p) { std::vector<st
 constexpr const char* EFEX_VERSION = "3.4";
 int main(int c, char** v) { try {
     if (c == 2 && (std::string(v[1]) == "version" || std::string(v[1]) == "--version")) { std::cout << "efex " << EFEX_VERSION << "\n"; return 0; }
-    if (c < 3) return usage(); std::string cmd = v[1]; Options o; Limits L; bool force = false, pass = false, classic = false; size_t kk = 0; Bytes prior; std::vector<std::string> a, rec, ids; std::unique_ptr<Store> store;
+    if (c < 3) return usage(); std::string cmd = v[1]; Options o; Limits L; bool force = false, pass = false, classic = false; size_t kk = 0; Bytes prior, zdict; std::vector<std::string> a, rec, ids; std::unique_ptr<Store> store;
     for (int i = 2; i < c; i++) { std::string s = v[i]; const bool more = i + 1 < c;
         if (s == "-fast") o.archive = false; else if (s == "-mid") o.mid = true; else if (s == "-solid") o.part = PART2; else if (s == "-nodedup") o.dedup = false; else if (s == "-part" && more) o.part = size_t(std::clamp(atoi(v[++i]), 64, 16384)) * 1024 / GRID * GRID; else if (s == "-full") o.full = true; else if (s == "-rev1") o.rev = 1, o.exact = true; else if (s == "-exact") o.exact = true; else if (s == "-f") force = true;
-        else if (s == "-m" && more) { prior = unpack_model(load(v[++i])); if (prior.empty() || prior.size() > PRIOR_MAX) throw Error("model size"); o.prior = L.prior = &prior; }
+        else if (s == "-m" && more) { Bytes f = load(v[++i]); if (is_zdict(f)) { if (f.size() > PRIOR_MAX) throw Error("dictionary size"); zdict = std::move(f); o.zdict = L.zdict = &zdict; }
+            else { prior = unpack_model(f); if (prior.empty() || prior.size() > PRIOR_MAX) throw Error("model size"); o.prior = L.prior = &prior; } }
         else if (s == "-s" && more) { store = std::make_unique<Store>(v[++i]); o.store = L.store = store.get(); }
         else if (s == "-j" && more) o.threads = L.threads = unsigned(std::max(1, atoi(v[++i])));
         else if (s == "-r" && more) rec.push_back(v[++i]); else if (s == "-R" && more) { for (auto& k : key_lines(v[++i])) rec.push_back(k); }

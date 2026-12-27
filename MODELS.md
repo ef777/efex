@@ -26,11 +26,12 @@ Bu modeller depoda değil, GitHub sürümünün eki olarak duruyor, çünkü **g
 | `tr_genel_256k.efx` | 72,575 B | `corpus/priors.py` | Turkish Wikipedia and Wikisource paragraphs, plus Tatoeba sentences / Türkçe Vikipedi ve Vikikaynak paragrafları, Tatoeba cümleleri |
 | `tr_mesaj_256k.efx` | 63,264 B | `corpus/priors.py` | Tatoeba sentences / Tatoeba cümleleri |
 | `tr_mesaj_64k.efx` | 18,764 B | `corpus/priors.py` | Tatoeba sentences / Tatoeba cümleleri |
+| `tr_sozluk_256k.zdict` (not yet attached / henüz eklenmedi) | 262,144 B | `corpus/make_zdict.py` | zstd dictionary trained on Turkish Wikipedia and Wikisource text (training split) / Türkçe Vikipedi ve Vikikaynak metninden (eğitim bölümü) eğitilmiş zstd sözlüğü |
 
 Licences of the source texts: Wikipedia text is CC BY-SA 4.0 (attribution: Wikipedia contributors, https://tr.wikipedia.org). Wikisource text is mostly public domain, and otherwise CC BY-SA 4.0 (https://tr.wikisource.org). Tatoeba sentences are CC BY 2.0 FR (attribution: Tatoeba contributors, https://tatoeba.org). The dumps were read through the Hugging Face datasets `wikimedia/wikipedia` (20231101.tr) and `wikimedia/wikisource` (20231201.tr). The model files are excerpts of these texts and are shared under the same terms.
 
 Kaynak metinlerin lisansları: Vikipedi metni CC BY-SA 4.0'dır (atıf: Vikipedi katkıcıları, https://tr.wikipedia.org). Vikikaynak metni çoğunlukla kamu malıdır, değilse CC BY-SA 4.0'dır (https://tr.wikisource.org). Tatoeba cümleleri CC BY 2.0 FR'dir (atıf: Tatoeba katkıcıları, https://tatoeba.org). Dökümler Hugging Face'teki `wikimedia/wikipedia` (20231101.tr) ve `wikimedia/wikisource` (20231201.tr) veri kümeleri üzerinden okundu. Model dosyaları bu metinlerden alıntıdır ve aynı koşullarla paylaşılır.
 
-A model file is an EFEX file of the text itself: `efex d model.efx model.txt` shows exactly what is inside. Files compressed with a model carry its CRC-32, and decoding refuses a different model.
+A model file is an EFEX file of the text itself: `efex d model.efx model.txt` shows exactly what is inside. Files compressed with a model carry its CRC-32, and decoding refuses a different model. A zstd dictionary (`.zdict`) is not an EFEX file: it holds text fragments chosen by zstd plus entropy tables, and is covered by the same licences.
 
-Model dosyası, metnin kendisinin EFEX ile sıkıştırılmış hâlidir: içinde ne olduğunu `efex d model.efx model.txt` tam olarak gösterir. Bir modelle sıkıştırılan dosya modelin CRC-32'sini taşır; başka bir modelle açma reddedilir.
+Model dosyası, metnin kendisinin EFEX ile sıkıştırılmış hâlidir: içinde ne olduğunu `efex d model.efx model.txt` tam olarak gösterir. Bir modelle sıkıştırılan dosya modelin CRC-32'sini taşır; başka bir modelle açma reddedilir. Bir zstd sözlüğü (`.zdict`) EFEX dosyası değildir: zstd'nin seçtiği metin parçalarını ve entropi tablolarını içerir, aynı lisanslara tabidir.

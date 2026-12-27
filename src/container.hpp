@@ -24,8 +24,8 @@ inline u32 crc32(const u8* p, size_t n) { static const auto t = [] { std::vector
     for (; i < n; i++) c = T[(c ^ p[i]) & 255] ^ (c >> 8); return ~c; }
 inline u32 crc32(const Bytes& b) { return crc32(b.data(), b.size()); }
 struct Store;
-struct Limits { u64 max_output = u64(1) << 30; u64 max_index = 1 << 20; u64 max_window = 8 << 20; unsigned threads = 4; const Bytes* prior = nullptr; const Store* store = nullptr; };
-enum Codec : u8 { RAW, ZSTD, D1Z, D2Z, CM7, CMX, D1X, D2X, CMXP, CMXF, CMXB, CMXQ, CMXB2, CMXR, NCODEC };
+struct Limits { u64 max_output = u64(1) << 30; u64 max_index = 1 << 20; u64 max_window = 8 << 20; unsigned threads = 4; const Bytes* prior = nullptr; const Store* store = nullptr; const Bytes* zdict = nullptr; };
+enum Codec : u8 { RAW, ZSTD, D1Z, D2Z, CM7, CMX, D1X, D2X, CMXP, CMXF, CMXB, CMXQ, CMXB2, CMXR, ZDICT, NCODEC };
 constexpr size_t GRID = 65536, PART1 = size_t(1) << 20, PART2 = size_t(1) << 24;
 
 inline Bytes zc(const Bytes& x, int level = 19) { Bytes y(ZSTD_compressBound(x.size())); size_t n = ZSTD_compress(y.data(), y.size(), x.data(), x.size(), level); if (ZSTD_isError(n)) throw Error("zstd encode"); y.resize(n); return y; }
@@ -38,6 +38,22 @@ inline Bytes zd(const u8* d, size_t len, u64 cap, const Limits& L, bool exact) {
 
 // Codec 8: CMX primed with an installed, immutable text. Payload: u32le CRC-32 of that text, then the coded bytes.
 constexpr size_t PRIOR_MAX = size_t(4) << 20;
+// Codec 14 (since 3.5): zstd-19 with a zstd dictionary given with -m, a file that starts with the zstd dictionary magic.
+// Payload: u32le CRC-32 of the dictionary | one zstd frame made with it (content size stored, dictionary id 0 or its own).
+inline bool is_zdict(const Bytes& D) { return D.size() >= 8 && D[0] == 0x37 && D[1] == 0xA4 && D[2] == 0x30 && D[3] == 0xEC; }
+inline Bytes zdict_encode(const Bytes& D, const Bytes& x) { const u32 id = crc32(D); Bytes y(4 + ZSTD_compressBound(x.size())); for (int k = 0; k < 4; k++) y[size_t(k)] = u8(id >> (8 * k));
+    ZSTD_CCtx* c = ZSTD_createCCtx(); if (!c) throw Error("zstd: context"); const size_t n = ZSTD_compress_usingDict(c, y.data() + 4, y.size() - 4, x.data(), x.size(), D.data(), D.size(), 19); ZSTD_freeCCtx(c);
+    if (ZSTD_isError(n)) throw Error("zdict: encode"); y.resize(4 + n); return y; }
+inline Bytes zdict_decode(const Bytes* D, const u8* d, size_t len, size_t n, const Limits& L = {}) {
+    if (len < 4) throw Error("zdict: short"); const u32 id = u32(d[0]) | u32(d[1]) << 8 | u32(d[2]) << 16 | u32(d[3]) << 24;
+    if (!D || !is_zdict(*D) || crc32(*D) != id) { char b[72]; snprintf(b, sizeof b, "zdict: this file needs dictionary %08x (-m)", id); throw Error(b); }
+    d += 4; len -= 4; ZSTD_FrameHeader h; if (ZSTD_getFrameHeader(&h, d, len) != 0 || h.frameType != ZSTD_frame) throw Error("zdict: frame header");
+    if (h.frameContentSize != n) throw Error("zdict: content size");
+    if (h.windowSize > std::max<u64>(L.max_window, n)) throw Error("zdict: window");
+    if (h.dictID && h.dictID != ZSTD_getDictID_fromDict(D->data(), D->size())) throw Error("zdict: dictionary id");
+    const size_t f = ZSTD_findFrameCompressedSize(d, len); if (ZSTD_isError(f) || f != len) throw Error("zdict: frame length");
+    ZSTD_DCtx* c = ZSTD_createDCtx(); if (!c) throw Error("zstd: context"); Bytes x(n); const size_t m = ZSTD_decompress_usingDict(c, x.data(), x.size(), d, len, D->data(), D->size()); ZSTD_freeDCtx(c);
+    if (ZSTD_isError(m) || m != n) throw Error("zdict: decode"); return x; }
 inline std::unique_ptr<Model> prior_model(const Bytes& t, size_t n, int bits, u32 fl);  // below, with the state cache
 inline Bytes prior_encode(const Bytes& t, const Bytes& x) { auto m = prior_model(t, x.size(), Model::pick_bits(t.size() + x.size()), 0);
     Bytes o; for (int k = 0; k < 4; k++) o.push_back(u8(crc32(t) >> (8 * k))); Bytes y = encode_with(*m, x.data(), x.size()); o.insert(o.end(), y.begin(), y.end()); return o; }
@@ -193,6 +209,7 @@ inline Bytes decode_part(u8 c, const u8* d, size_t len, size_t n, const Limits& 
     case CM7: return cm7<false>(d, len, n); case CMX: return cmx_decode(d, len, n); case CMXF: return cmx_decode<ModelFast>(d, len, n);
     case D1X: case D2X: { if (len < 4) throw Error("dx: short"); u64 t = u64(d[0]) | u64(d[1]) << 8 | u64(d[2]) << 16 | u64(d[3]) << 24; if (t > mid) throw Error("dx: length"); return num_inverse(cmx_decode(d + 4, len - 4, size_t(t)), c == D1X ? 1 : 2, n); }
     case CMXP: return prior_decode(L.prior, d, len, n); case CMXQ: return prior_decode2(L.prior, d, len, n); case CMXB: return b1_decode(d, len, n); case CMXB2: return b1_decode(d, len, n, 2); case CMXR: return ref_decode(L.store, d, len, n);
+    case ZDICT: return zdict_decode(L.zdict, d, len, n, L);
     default: throw Error("unknown codec"); } }
 
 inline void put(Bytes& o, u64 v, int n) { for (int i = 0; i < n; i++) o.push_back(u8(v >> (8 * i))); }
@@ -263,13 +280,14 @@ inline Bytes unpack(const u8* p, size_t n, const Limits& L) { Parsed f = parse(p
     else { std::vector<Bytes> o(f.rows.size()); parallel(o.size(), L.threads, [&](size_t i) { o[i] = unpack_part(f, i, L); }); x.reserve(size_t(f.raw)); for (auto& b : o) x.insert(x.end(), b.begin(), b.end()); }
     if (x.size() != f.raw || crc32(x) != f.crc) throw Error("file: length or crc"); return x; }
 
-struct Options { int rev = 2; bool archive = true; bool full = false; bool exact = false; bool mid = false; unsigned threads = 4; const Bytes* prior = nullptr; size_t part = PART1; bool dedup = true; const Store* store = nullptr; };
+struct Options { int rev = 2; bool archive = true; bool full = false; bool exact = false; bool mid = false; unsigned threads = 4; const Bytes* prior = nullptr; size_t part = PART1; bool dedup = true; const Store* store = nullptr; const Bytes* zdict = nullptr; };
 struct Report { int kind = 0; size_t parts = 0; std::string codecs; size_t tried = 0; };
 struct Cand { Codec c; Bytes y; };
 // Selector: zstd-1 probes on the plain and delta streams decide which CMX candidates are worth running.
 inline Cand best_part(const Bytes& x, const Options& o, std::atomic<size_t>& tried) {
     Cand b{RAW, x}; auto offer = [&](Codec c) { tried++; Bytes y = encode_part(c, x); if (y.size() < b.y.size()) b = {c, std::move(y)}; };
     for (Codec c : {ZSTD, D1Z, D2Z}) offer(c);
+    if (o.zdict) { tried++; Bytes y = zdict_encode(*o.zdict, x); if (y.size() < b.y.size()) b = {ZDICT, std::move(y)}; }
     if (!o.archive) return b;
     if (o.mid) { offer(CMXF); return b; }  // balanced profile: the six-context model only
     const bool primed = o.prior && x.size() <= PART1;

@@ -1,5 +1,6 @@
 // Golden vectors, boundaries, exhaustive truncation, bit flips and random fuzz. Exit code 0 on success.
 #include "../src/message.hpp"
+#include "zdict.h"
 #include <cstdio>
 #include <random>
 using namespace efex;
@@ -36,6 +37,18 @@ int main(int c, char** v) {
     { Bytes idx, p = prior_encode2(big, doc); put(idx, 0, 8); put(idx, 0, 8); put(idx, crc32(doc), 4); idx.push_back(CMXQ); put(idx, 0, 3); Bytes h = header(2, 2, doc, idx); h.insert(h.end(), idx.begin(), idx.end()); h.insert(h.end(), p.begin(), p.end());
       Limits Q; CHECK(rejects([&] { unpack(h.data(), h.size(), Q); })); Q.prior = &doc; CHECK(rejects([&] { unpack(h.data(), h.size(), Q); })); Q.prior = &big; CHECK(unpack(h.data(), h.size(), Q) == doc);
       for (int f : {4, 5}) { Bytes g = h; g[h.size() - p.size() + size_t(f)] += 2; CHECK(rejects([&] { unpack(g.data(), g.size(), Q); })); } }
+    // codec 14: zstd-19 with a trained dictionary; the same dictionary opens it, another one, a damaged one or none is refused
+    { static const char* W[] = {"ve", "bir", "bu", "için", "olarak", "ile", "daha", "çok", "kayıpsız", "sıkıştırma", "belge", "metin", "Çınar", "ağacı", "ısı", "İstanbul", "the", "of", "data", "model"};
+      std::mt19937 wg(9); Bytes wt; while (wt.size() < 200000) { Bytes q = B(W[wg() % 20]); wt.insert(wt.end(), q.begin(), q.end()); wt.push_back(wg() % 9 ? ' ' : '\n'); }
+      std::vector<size_t> sz; Bytes smp; for (size_t i = 0; i + 300 <= 150000; i += 300) { smp.insert(smp.end(), wt.begin() + long(i), wt.begin() + long(i) + 300); sz.push_back(300); }
+      Bytes D(16384); const size_t dn = ZDICT_trainFromBuffer(D.data(), D.size(), smp.data(), sz.data(), unsigned(sz.size())); CHECK(!ZDICT_isError(dn)); D.resize(ZDICT_isError(dn) ? 0 : dn); CHECK(is_zdict(D));
+      Bytes D2 = D; D2.back() ^= 1; Bytes T(D.begin() + 8, D.end());
+      const Bytes sd(wt.begin() + 180000, wt.begin() + 180600); Options o; o.archive = false; o.zdict = &D; Report rp; Bytes y = pack(sd, o, &rp); CHECK(rp.codecs.find('E') != std::string::npos);
+      Limits Q; CHECK(rejects([&] { unpack(y.data(), y.size(), Q); })); Q.zdict = &D2; CHECK(rejects([&] { unpack(y.data(), y.size(), Q); })); Q.zdict = &T; CHECK(rejects([&] { unpack(y.data(), y.size(), Q); }));
+      Q.zdict = &D; CHECK(unpack(y.data(), y.size(), Q) == sd); { Options f; f.archive = false; CHECK(y.size() < pack(sd, f).size()); }
+      Bytes p = zdict_encode(D, doc); CHECK(zdict_decode(&D, p.data(), p.size(), doc.size()) == doc); CHECK(rejects([&] { zdict_decode(&D, p.data(), p.size(), doc.size() + 1); }));
+      bool all = true; for (size_t n = 0; n < p.size(); n++) all &= rejects([&] { zdict_decode(&D, p.data(), n, doc.size()); }); CHECK(all);
+      Bytes e = Bytes(4, 0); for (int k = 0; k < 4; k++) e[size_t(k)] = u8(crc32(D) >> (8 * k)); Bytes z = zc(doc); e.insert(e.end(), z.begin(), z.end()); CHECK(zdict_decode(&D, e.data(), e.size(), doc.size()) == doc); }
     Limits L; L.max_output = 1 << 22; L.threads = 1; int same = 0;
     for (auto& f : files) { for (size_t n = 0; n < f.size(); n += f.size() > 900 && n > 100 ? 23 : 1) CHECK(rejects([&] { unpack(f.data(), n, L); })); Bytes t = f; t.push_back(0); CHECK(rejects([&] { unpack(t.data(), t.size(), L); })); }
     auto fix = [](Bytes& f) { u64 n = get(&f[16], 4); if (n * 24 + 32 <= f.size()) { u32 k = crc32(&f[32], size_t(n * 24)); for (int i = 0; i < 4; i++) f[24 + i] = u8(k >> (8 * i)); } u32 k = crc32(f.data(), 28); for (int i = 0; i < 4; i++) f[28 + i] = u8(k >> (8 * i)); };

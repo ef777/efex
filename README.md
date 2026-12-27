@@ -38,6 +38,20 @@ Diğer rakipler, aynı kümelerde: zstd-19 1.005.970 / 586.931 / 4.103.089; Brot
 
 ¹ Markdown ölçümü, referans seçme eşiğinin gevşetilmesinden önce yapıldı.
 
+### Hızlı kip: sözlüklü zstd (kodek 14, `main` dalında, sürüme henüz girmedi)
+
+`-m` bir zstd sözlüğü de alır. Parçalar o zaman sözlüklü zstd-19 ile de kodlanabilir; `-fast` ile birlikte açma zstd hızındadır. Türkçe sözlük `corpus/make_zdict.py` ile yalnız eğitim kümesinden üretilir (256 KiB). Ayrılmış testte, eğitim metniyle %5'ten fazla örtüşen 12 belge çıkarılarak, 158 Türkçe belge (tek iş parçacığı, Python bağlayıcılarıyla):
+
+| Yöntem | Bayt | Açma |
+|---|---:|---:|
+| **zstd-19 + Türkçe sözlük** | **461.624** | **309 MB/s** |
+| PPMd6 | 474.860 | 4,7 MB/s |
+| Brotli-11 | 543.393 | 174 MB/s |
+| zstd-19 | 572.729 | 359 MB/s |
+| xz-9e | 583.828 | 32 MB/s |
+
+Bu kümede rakiplerin hepsini oranda geçiyor, düz zstd dışında hepsinden hızlı. Sınırlar: test kümesine iki kez bakıldı (ikinci bakıştan önce Markdown örnekleri eklendi; Türkçe sözlük bundan etkilenmedi). Markdown'da Brotli-11 önde. Yöntem bilinen bir teknik (eğitilmiş sözlük); yeni olan ölçüm. `efex` dosya başlığıyla 170 belge toplam 481.237 bayt.
+
 ## Nasıl çalışır?
 
 1. **Planlayıcı:** dosyayı 64 KiB sınırlarında parçalar. Her parça için ham, zstd, sayı dönüşümlü zstd ve bağlam karıştırma (CMX) arasından en küçüğünü seçer. Çıktı hiçbir zaman zstd'den 32 bayttan fazla büyük olmaz.
@@ -82,6 +96,7 @@ efex c -p girdi.md cikti.age               # parolayla
 efex mc [-k 50] mesajlar.txt m.efm         # her satır bir mesaj; açmak için: efex mx m.efm geri.txt
 efex c -mid ...                            # 6 bağlamlı model, yaklaşık 2 kat hızlı
 efex c -fast ...                           # yalnız zstd ailesi, hızlı açılır
+efex c -fast -m tr_sozluk_256k.zdict a.txt o.efx  # sözlüklü hızlı kip; açarken de aynı -m
 efex version
 ```
 
@@ -161,6 +176,20 @@ When both ends share extra information, the gain grows:
 
 ¹ The Markdown figure was measured before the reference-selection threshold was relaxed.
 
+### Fast mode: zstd with a dictionary (codec 14, on `main`, not yet in a release)
+
+`-m` also takes a zstd dictionary. Parts may then also be coded by zstd-19 with it; with `-fast`, decoding runs at zstd speed. The Turkish dictionary is built by `corpus/make_zdict.py` from the training set only (256 KiB). On the held-out set, leaving out the 12 documents that overlap the training text by more than 5%, 158 Turkish documents (one thread, Python bindings):
+
+| Method | Bytes | Decode |
+|---|---:|---:|
+| **zstd-19 + Turkish dictionary** | **461,624** | **309 MB/s** |
+| PPMd6 | 474,860 | 4.7 MB/s |
+| Brotli-11 | 543,393 | 174 MB/s |
+| zstd-19 | 572,729 | 359 MB/s |
+| xz-9e | 583,828 | 32 MB/s |
+
+On this set it beats every rival in ratio and is faster than all of them but plain zstd. Limits: the held-out set was looked at twice (Markdown samples were added before the second look; the Turkish dictionary was not affected). On Markdown, Brotli-11 stays ahead. The technique is known (a trained dictionary); what is new is the measurement. With the `efex` file header, the 170 documents take 481,237 bytes.
+
 ## How it works
 
 1. **Planner:** splits a file on 64 KiB boundaries. For each part it keeps the smallest of raw, zstd, zstd after a numeric transform, and context mixing (CMX). The output is never more than 32 bytes larger than zstd.
@@ -205,6 +234,7 @@ efex c -p in.md out.age                    # with a passphrase
 efex mc [-k 50] messages.txt m.efm         # one message per line; to open: efex mx m.efm back.txt
 efex c -mid ...                            # six-context model, about twice as fast
 efex c -fast ...                           # zstd family only, fast to decode
+efex c -fast -m tr_sozluk_256k.zdict a.txt o.efx  # fast mode with a dictionary; decoding needs the same -m
 efex version
 ```
 
