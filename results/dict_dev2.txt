@@ -1,0 +1,6 @@
+brotli11 75172
+fastcover 1M parca2048                   76187
+fastcover 1M parca16384                  76408
+fastcover 1M parca65536                  76405
+cover k=1024 d=8 1M parca4096            76439
+cover opt 1M parca4096                   77160
