@@ -70,6 +70,26 @@ int main(int c, char** v) {
       Model b(t.size() + BMAX + 8, 17, 0, 1); CHECK(state_load(b, s.data(), s.size())); Model a2(a), b2(b); CHECK(encode_with(a2, doc.data(), doc.size()) == encode_with(b2, doc.data(), doc.size()));
       Model c(t.size() + BMAX + 8, 17, 0, 1); CHECK(!state_load(c, s.data(), s.size() - 1)); Model e(t.size() + 8, 17, 0, 1); CHECK(!state_load(e, s.data(), s.size()));
       for (int k = 0; k < 6; k++) { Model q(b); if (k == 0) q.sl[3] = u32(q.table.size()); if (k == 1) q.mptr = u32(q.hist.size()); if (k == 2) q.mbit = 2; if (k == 3) q.mt[7] = q.pos + 1; if (k == 4) q.field = 256; if (k == 5) q.a1.idx = u32(q.a1.t.size()); CHECK(!q.sane()); } CHECK(b.sane()); }
+    // installed-model cache: a copy of the cached base codes like a freshly trained model; a wrong key refuses the file;
+    // a refused cache file leaves a model of the right shape (3.2 grew the history by 8 bytes on every refusal)
+    { const int bits = prior_bits(big.size(), doc.size()); Model f(big.size() + doc.size(), bits, 0, 1); model_train(f, big.data(), big.size());
+      auto m = prior_model(big, doc.size(), bits, 1); CHECK(encode_with(f, doc.data(), doc.size()) == encode_with(*m, doc.data(), doc.size()));
+      const std::string dir = (std::filesystem::temp_directory_path() / ("efex_selftest_" + std::to_string(std::random_device{}()))).string(); std::filesystem::create_directories(dir);
+      Model b(big.size(), 12, 0, 1); model_train(b, big.data(), big.size()); const Bytes k1{1, 2, 3}, k2{1, 2, 4}; state_file_save(b, dir + "/s.state", k1);
+      Model c(big.size(), 12, 0, 1); CHECK(!state_file_load(c, dir + "/s.state", k2)); Model e(big.size(), 12, 0, 1); CHECK(state_file_load(e, dir + "/s.state", k1) && state_save(e) == state_save(b));
+      { FILE* q = fopen((dir + "/s.state").c_str(), "r+b"); fseek(q, 40, SEEK_SET); fputc(0x5a, q); fclose(q); } Model g(big.size(), 12, 0, 1); CHECK(!state_file_load(g, dir + "/s.state", k1));
+#ifdef _WIN32
+      _putenv_s("EFEX_CACHE", dir.c_str());
+#else
+      setenv("EFEX_CACHE", dir.c_str(), 1);
+#endif
+      { FILE* q = fopen(b1_cache_path(12, 1).c_str(), "wb"); fputs("EFXS garbage", q); fclose(q); } Model h(5000, 12, 0, 1); CHECK(!b1_cache_load(h, 12, 1)); CHECK(h.hist.size() == 5008 && h.sane());
+#ifdef _WIN32
+      _putenv_s("EFEX_CACHE", "off");
+#else
+      setenv("EFEX_CACHE", "off", 1);
+#endif
+      std::error_code ec; std::filesystem::remove_all(dir, ec); }
     // long-range dedup (kind 3): round trip, malformed references, damage
     { Bytes c3; while (c3.size() < 50000) c3.insert(c3.end(), big.begin(), big.begin() + std::min<size_t>(big.size(), 50000 - c3.size()));
       for (auto& q : c3) q ^= u8(rnd(97) == 0); Bytes x3; for (int k = 0; k < 3; k++) { x3.insert(x3.end(), c3.begin(), c3.end()); x3.push_back(u8('A' + k)); }

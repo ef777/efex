@@ -94,7 +94,7 @@ efex mc [-k 50] mesajlar.txt mesajlar.efm    # her satır bir mesaj; -k 50: her 
 efex b dosya...                              # ölçüm; dosya yazmaz
 ```
 
-Türkçe model, açık veriden yeniden üretilir. Sırayla `python corpus/fetch_tr.py`, ardından `corpus/split.py`, ardından `corpus/priors.py` çalıştırılır ve sonra `efex c models/mix_256k.txt models/tr_genel_256k.efx` ile paketlenir. Veriler Vikipedi, Vikikaynak ve Tatoeba'dan gelir (CC BY-SA / CC BY); model dağıtılırken atıf gerekir.
+Türkçe model, açık veriden yeniden üretilir. Sırayla `python corpus/fetch_tr.py`, ardından `corpus/split.py`, ardından `corpus/priors.py` çalıştırılır ve sonra `efex c -fast models/mix_256k.txt models/tr_genel_256k.efx` ile paketlenir. `-fast` paketli model 16 ms'de açılır; CMX ile paketlenmiş bir model 1,3 s sürer, ama açılmış metni ilk kullanımdan sonra önbelleğe yazılır. Eğitilmiş model durumu da önbelleğe yazılır (2^20 slota kadar, yaklaşık 70 MB); anahtarı modelin uzunluğu, CRC-32'si ve FNV-64 özetidir. Kurulu modelle küçük bir belgeyi açmak bu sayede 2,0 s'den 0,37 s'ye iner. Veriler Vikipedi, Vikikaynak ve Tatoeba'dan gelir (CC BY-SA / CC BY); model dağıtılırken atıf gerekir.
 
 ## Testler
 
@@ -212,7 +212,7 @@ efex mc [-k 50] messages.txt messages.efm   # every line is a message; -k 50: le
 efex b files...                         # benchmark; writes no files
 ```
 
-The Turkish model is rebuilt from open data. Run `python corpus/fetch_tr.py`, then `corpus/split.py`, then `corpus/priors.py`, and package it with `efex c models/mix_256k.txt models/tr_genel_256k.efx`. The text comes from Wikipedia, Wikisource and Tatoeba (CC BY-SA / CC BY), so attribution is required when you distribute a model.
+The Turkish model is rebuilt from open data. Run `python corpus/fetch_tr.py`, then `corpus/split.py`, then `corpus/priors.py`, and package it with `efex c -fast models/mix_256k.txt models/tr_genel_256k.efx`. A `-fast` packed model opens in 16 ms; a CMX-packed one takes 1.3 s, but its unpacked text is cached after first use. The trained model state is cached too (tables up to 2^20 slots, about 70 MB), keyed by the model's length, CRC-32 and FNV-64. Opening a small document with the installed model thus drops from 2.0 s to 0.37 s. The text comes from Wikipedia, Wikisource and Tatoeba (CC BY-SA / CC BY), so attribution is required when you distribute a model.
 
 ## Tests
 

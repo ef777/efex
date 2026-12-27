@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <random>
 #include <map>
+#include <tuple>
 #include <mutex>
 #include <thread>
 #define ZSTD_STATIC_LINKING_ONLY
@@ -36,21 +37,22 @@ inline Bytes zd(const u8* d, size_t len, u64 cap, const Limits& L, bool exact) {
 
 // Codec 8: CMX primed with an installed, immutable text. Payload: u32le CRC-32 of that text, then the coded bytes.
 constexpr size_t PRIOR_MAX = size_t(4) << 20;
-inline Bytes prior_encode(const Bytes& t, const Bytes& x) { auto m = std::make_unique<Model>(t.size() + x.size(), Model::pick_bits(t.size() + x.size())); model_train(*m, t.data(), t.size());
+inline std::unique_ptr<Model> prior_model(const Bytes& t, size_t n, int bits, u32 fl);  // below, with the state cache
+inline Bytes prior_encode(const Bytes& t, const Bytes& x) { auto m = prior_model(t, x.size(), Model::pick_bits(t.size() + x.size()), 0);
     Bytes o; for (int k = 0; k < 4; k++) o.push_back(u8(crc32(t) >> (8 * k))); Bytes y = encode_with(*m, x.data(), x.size()); o.insert(o.end(), y.begin(), y.end()); return o; }
 inline Bytes prior_decode(const Bytes* t, const u8* d, size_t len, size_t n) { if (len < 4) throw Error("prior: short"); const u32 id = u32(d[0]) | u32(d[1]) << 8 | u32(d[2]) << 16 | u32(d[3]) << 24;
     if (!t || crc32(*t) != id) { char b[64]; snprintf(b, sizeof b, "prior: this file needs model %08x (-m)", id); throw Error(b); }
-    auto m = std::make_unique<Model>(t->size() + n, Model::pick_bits(t->size() + n)); model_train(*m, t->data(), t->size()); return decode_with(*m, d + 4, len - 4, n); }
+    auto m = prior_model(*t, n, Model::pick_bits(t->size() + n), 0); return decode_with(*m, d + 4, len - 4, n); }
 // Codec 11: as codec 8 with the dense table and the Markdown line context on text. Payload: u32le model crc | u8 table bits |
 // u8 flags (bit 0: Markdown line context) | range coded bytes. The table size must follow the rule, so every stream has one spelling.
 inline int prior_bits(size_t t, size_t n) { return Model::pick_bits(2 * (t + n), Model::WIDE); }
 inline Bytes prior_encode2(const Bytes& t, const Bytes& x) { const int bits = prior_bits(t.size(), x.size()); const u32 fl = looks_text(x.data(), x.size());
-    auto m = std::make_unique<Model>(t.size() + x.size(), bits, 0, fl); model_train(*m, t.data(), t.size());
+    auto m = prior_model(t, x.size(), bits, fl);
     Bytes o; for (int k = 0; k < 4; k++) o.push_back(u8(crc32(t) >> (8 * k))); o.push_back(u8(bits)); o.push_back(u8(fl)); Bytes y = encode_with(*m, x.data(), x.size()); o.insert(o.end(), y.begin(), y.end()); return o; }
 inline Bytes prior_decode2(const Bytes* t, const u8* d, size_t len, size_t n) { if (len < 6) throw Error("prior: short"); const u32 id = u32(d[0]) | u32(d[1]) << 8 | u32(d[2]) << 16 | u32(d[3]) << 24;
     if (!t || crc32(*t) != id) { char b[64]; snprintf(b, sizeof b, "prior: this file needs model %08x (-m)", id); throw Error(b); }
     if (d[4] != prior_bits(t->size(), n) || d[5] > 1) throw Error("prior: table or flags");
-    auto m = std::make_unique<Model>(t->size() + n, d[4], 0, d[5]); model_train(*m, t->data(), t->size()); return decode_with(*m, d + 6, len - 6, n); }
+    auto m = prior_model(*t, n, d[4], d[5]); return decode_with(*m, d + 6, len - 6, n); }
 // Codec 10: CMX started from a model trained on the built-in prior B1. Payload as codec 5 (u16le record | flags << 11).
 // One trained model per table size and process; every part starts from a copy of it.
 #include "builtin_b1.inc"
@@ -59,19 +61,36 @@ inline const Bytes& builtin_b1() { static const Bytes t = [] { Bytes x(B1_N); si
         if (ZSTD_isError(n) || n != B1_N || crc32(x) != B1_CRC) throw Error("builtin prior: damaged"); return x; }(); return t; }
 // The trained B1 model is cached on disk ($EFEX_CACHE, else $XDG_CACHE_HOME/efex, ~/.cache/efex or %LOCALAPPDATA%\efex):
 // about 12 MiB per table size, read in milliseconds instead of retraining. EFEX_CACHE=off disables it.
-inline std::string b1_cache_path(int bits, u32 flags, const char* tag = "b1") { std::string d; auto env = [](const char* k) { const char* v = std::getenv(k); return v ? std::string(v) : std::string(); };
+inline std::string cache_dir() { std::string d; auto env = [](const char* k) { const char* v = std::getenv(k); return v ? std::string(v) : std::string(); };
     if (!(d = env("EFEX_CACHE")).empty()) { if (d == "off") return {}; } else if (!(d = env("XDG_CACHE_HOME")).empty()) d += "/efex"; else if (!(d = env("LOCALAPPDATA")).empty()) d += "\\efex"; else if (!(d = env("HOME")).empty()) d += "/.cache/efex"; else return {};
-    std::error_code ec; std::filesystem::create_directories(d, ec); char b[96]; snprintf(b, sizeof b, "/%s-%08x-%d-%u-s%zu.state", tag, B1_CRC, bits, flags, sizeof(Model)); return d + b; }
-inline bool b1_cache_load(Model& m, int bits, u32 flags, const char* tag = "b1") { const std::string p = b1_cache_path(bits, flags, tag); if (p.empty()) return false;
+    std::error_code ec; std::filesystem::create_directories(d, ec); return d; }
+inline std::string b1_cache_path(int bits, u32 flags, const char* tag = "b1") { const std::string d = cache_dir(); if (d.empty()) return {};
+    char b[96]; snprintf(b, sizeof b, "/%s-%08x-%d-%u-s%zu.state", tag, B1_CRC, bits, flags, sizeof(Model)); return d + b; }
+// State file: "EFXS" | crc32 of the rest | key bytes | state. A wrong key, length, checksum or shape refuses the file.
+inline bool state_file_load(Model& m, const std::string& p, const Bytes& key = {}) { if (p.empty()) return false;
     std::error_code ec; const auto sz = std::filesystem::file_size(p, ec); if (ec || sz < 8 || sz > (u64(256) << 20)) return false;
     FILE* f = fopen(p.c_str(), "rb"); if (!f) return false; std::vector<u8> d(static_cast<size_t>(sz)); const bool rd = fread(d.data(), 1, d.size(), f) == d.size(); fclose(f);
-    if (!rd || memcmp(d.data(), "EFXS", 4) || (u32(d[4]) | u32(d[5]) << 8 | u32(d[6]) << 16 | u32(d[7]) << 24) != crc32(d.data() + 8, d.size() - 8)) return false;
-    if (state_load(m, d.data() + 8, d.size() - 8)) return true;
-    m = Model(m.hist.size(), bits, 0, flags); return false; }  // a rejected state may have overwritten part of m: rebuild it
-inline void b1_cache_save(Model& m, int bits, u32 flags, const char* tag = "b1") { const std::string p = b1_cache_path(bits, flags, tag); if (p.empty()) return; std::vector<u8> s = state_save(m);
+    if (!rd || d.size() < 8 + key.size() || memcmp(d.data(), "EFXS", 4) || (u32(d[4]) | u32(d[5]) << 8 | u32(d[6]) << 16 | u32(d[7]) << 24) != crc32(d.data() + 8, d.size() - 8)) return false;
+    if (!key.empty() && memcmp(d.data() + 8, key.data(), key.size())) return false;
+    return state_load(m, d.data() + 8 + key.size(), d.size() - 8 - key.size()); }  // false: m may be partly overwritten, the caller rebuilds it
+inline bool b1_cache_load(Model& m, int bits, u32 flags, const char* tag = "b1") { if (state_file_load(m, b1_cache_path(bits, flags, tag))) return true;
+    m = Model(m.hist.size() - 8, bits, 0, flags); return false; }
+inline void state_file_save(Model& m, const std::string& p, const Bytes& key = {}) { if (p.empty()) return; std::vector<u8> s = key; std::vector<u8> st = state_save(m); s.insert(s.end(), st.begin(), st.end());
     const u32 sc = crc32(s.data(), s.size()); Bytes h{'E', 'F', 'X', 'S', u8(sc), u8(sc >> 8), u8(sc >> 16), u8(sc >> 24)}; const std::string t = p + "." + std::to_string(std::random_device{}()) + ".tmp";
     FILE* f = fopen(t.c_str(), "wb"); if (!f) return; bool ok = fwrite(h.data(), 1, h.size(), f) == h.size() && fwrite(s.data(), 1, s.size(), f) == s.size(); ok = fclose(f) == 0 && ok;
     std::error_code ec; if (ok) std::filesystem::rename(t, p, ec); if (!ok || ec) std::filesystem::remove(t, ec); }
+inline void b1_cache_save(Model& m, int bits, u32 flags, const char* tag = "b1") { state_file_save(m, b1_cache_path(bits, flags, tag)); }
+// Installed models (codecs 8 and 11): one trained base per model, table size and flags in the process, and on disk for tables
+// up to 2^20 slots. The key holds the model's length, CRC-32 and FNV-1a 64, and is checked against the model given with -m.
+inline u64 fnv64(const Bytes& t) { u64 h = 1469598103934665603ull; for (u8 c : t) { h ^= c; h *= 1099511628211ull; } return h; }
+inline std::unique_ptr<Model> prior_model(const Bytes& t, size_t n, int bits, u32 fl) {
+    const u32 crc = crc32(t); const u64 fh = fnv64(t); static std::mutex mu; static std::map<std::tuple<u32, u64, size_t, int, u32>, std::unique_ptr<Model>> base;
+    std::lock_guard g(mu); auto& b = base[{crc, fh, t.size(), bits, fl}];
+    if (!b) { b = std::make_unique<Model>(t.size(), bits, 0, fl); Bytes key; for (int k = 0; k < 8; k++) key.push_back(u8(u64(t.size()) >> (8 * k))); for (int k = 0; k < 4; k++) key.push_back(u8(crc >> (8 * k))); for (int k = 0; k < 8; k++) key.push_back(u8(fh >> (8 * k)));
+        std::string p; const std::string d = bits <= 20 ? cache_dir() : std::string();
+        if (!d.empty()) { char nm[128]; snprintf(nm, sizeof nm, "/p1-%08x-%016llx-%d-%u-s%zu.state", crc, static_cast<unsigned long long>(fh), bits, fl, sizeof(Model)); p = d + nm; }
+        if (!state_file_load(*b, p, key)) { *b = Model(t.size(), bits, 0, fl); model_train(*b, t.data(), t.size()); state_file_save(*b, p, key); } }
+    auto m = std::make_unique<Model>(*b); m->hist.resize(t.size() + n + 8); return m; }  // the same state as Model(t.size() + n, ...) trained on t
 // Payload flags: bit 11 must be set (Markdown line context); bit 12 = table of 2^B1_WIDE slots, set exactly when that is
 // larger than the 3.2 rule. The model itself sees only bit 11.
 constexpr int B1_WIDE = 19;
@@ -220,4 +239,15 @@ inline Bytes pack(const Bytes& x, const Options& o = {}, Report* rep = nullptr) 
         for (auto& pl : plans) { std::vector<Cand> c(pl.size()); parallel(pl.size(), o.threads, [&](size_t i) { c[i] = best_part(slice(pl[i].first, pl[i].second), o, tried); }); emit(pl, c); }
     }
     r.tried = tried; if (rep) *rep = r; return best; }
+// A model file given with -m may itself be an EFX3 file; its unpacked text is cached under the FNV-1a 64 of the file,
+// with the text's CRC-32 (a CMX-packed 256 KB model takes over a second to unpack).
+inline Bytes unpack_model(const Bytes& f) { if (f.size() < 4 || memcmp(f.data(), "EFX3", 4)) return f;
+    const std::string d = cache_dir(); const u64 fh = fnv64(f); std::string p; if (!d.empty()) { char nm[96]; snprintf(nm, sizeof nm, "/t1-%016llx-%zu.txt", static_cast<unsigned long long>(fh), f.size()); p = d + nm; }
+    if (!p.empty()) { std::error_code ec; const auto sz = std::filesystem::file_size(p, ec);
+        if (!ec && sz >= 16 && sz <= PRIOR_MAX + 16) { FILE* q = fopen(p.c_str(), "rb"); Bytes c(static_cast<size_t>(sz)); const bool rd = q && fread(c.data(), 1, c.size(), q) == c.size(); if (q) fclose(q);
+            if (rd && !memcmp(c.data(), "EFXT", 4) && get(&c[8], 8) == fh) { Bytes t(c.begin() + 16, c.end()); if (crc32(t) == u32(get(&c[4], 4))) return t; } } }
+    Bytes t = unpack(f.data(), f.size()); if (p.empty()) return t;
+    Bytes c{'E', 'F', 'X', 'T'}; put(c, crc32(t), 4); put(c, fh, 8); c.insert(c.end(), t.begin(), t.end());
+    const std::string tmp = p + "." + std::to_string(std::random_device{}()) + ".tmp"; FILE* q = fopen(tmp.c_str(), "wb"); if (!q) return t;
+    bool ok = fwrite(c.data(), 1, c.size(), q) == c.size(); ok = fclose(q) == 0 && ok; std::error_code ec; if (ok) std::filesystem::rename(tmp, p, ec); if (!ok || ec) std::filesystem::remove(tmp, ec); return t; }
 } // namespace efex

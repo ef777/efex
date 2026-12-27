@@ -47,7 +47,7 @@ int main(int c, char** v) { try {
     if (c < 3) return usage(); std::string cmd = v[1]; Options o; Limits L; bool force = false, pass = false, classic = false; size_t kk = 0; Bytes prior; std::vector<std::string> a, rec, ids;
     for (int i = 2; i < c; i++) { std::string s = v[i]; const bool more = i + 1 < c;
         if (s == "-fast") o.archive = false; else if (s == "-mid") o.mid = true; else if (s == "-solid") o.part = PART2; else if (s == "-nodedup") o.dedup = false; else if (s == "-part" && more) o.part = size_t(std::clamp(atoi(v[++i]), 64, 16384)) * 1024 / GRID * GRID; else if (s == "-full") o.full = true; else if (s == "-rev1") o.rev = 1, o.exact = true; else if (s == "-exact") o.exact = true; else if (s == "-f") force = true;
-        else if (s == "-m" && more) { prior = load(v[++i]); if (prior.size() > 4 && !memcmp(prior.data(), "EFX3", 4)) prior = unpack(prior.data(), prior.size()); if (prior.empty() || prior.size() > PRIOR_MAX) throw Error("model size"); o.prior = L.prior = &prior; }
+        else if (s == "-m" && more) { prior = unpack_model(load(v[++i])); if (prior.empty() || prior.size() > PRIOR_MAX) throw Error("model size"); o.prior = L.prior = &prior; }
         else if (s == "-j" && more) o.threads = L.threads = unsigned(std::max(1, atoi(v[++i])));
         else if (s == "-r" && more) rec.push_back(v[++i]); else if (s == "-R" && more) { for (auto& k : key_lines(v[++i])) rec.push_back(k); }
         else if (s == "-i" && more) { for (auto& k : key_lines(v[++i])) ids.push_back(k); } else if (s == "-p") pass = true; else if (s == "-classic") classic = true; else if (s == "-k" && more) kk = size_t(std::clamp(atoi(v[++i]), 1, 1000000)); else a.push_back(s); }
