@@ -1,0 +1,70 @@
+== eta alpha 0.002 0.5
+tr_wikipedia.txt           n= 1048576 ideal    307272 bayt  2.344 bpb  1.61 MB/s
+mdcat_golang__wiki.md      n= 1048576 ideal    278651 bayt  2.126 bpb  1.63 MB/s
+sil_dickens                n= 1048576 ideal    294904 bayt  2.250 bpb  1.60 MB/s
+log_Apache.log             n=  171239 ideal      7201 bayt  0.336 bpb  4.38 MB/s
+num_air.csv                n=  785065 ideal    178329 bayt  1.817 bpb  2.29 MB/s
+sil_samba                  n= 1048576 ideal     99130 bayt  0.756 bpb  3.22 MB/s
+TOPLAM 1165487 bayt 1.94 MB/s
+== eta alpha 0.005 0.5
+tr_wikipedia.txt           n= 1048576 ideal    306745 bayt  2.340 bpb  1.59 MB/s
+mdcat_golang__wiki.md      n= 1048576 ideal    277529 bayt  2.117 bpb  1.60 MB/s
+sil_dickens                n= 1048576 ideal    295412 bayt  2.254 bpb  1.63 MB/s
+log_Apache.log             n=  171239 ideal      6932 bayt  0.324 bpb  4.30 MB/s
+num_air.csv                n=  785065 ideal    177613 bayt  1.810 bpb  2.27 MB/s
+sil_samba                  n= 1048576 ideal     95539 bayt  0.729 bpb  3.23 MB/s
+TOPLAM 1159769 bayt 1.93 MB/s
+== eta alpha 0.002 0.25
+tr_wikipedia.txt           n= 1048576 ideal    305397 bayt  2.330 bpb  1.62 MB/s
+mdcat_golang__wiki.md      n= 1048576 ideal    276996 bayt  2.113 bpb  1.60 MB/s
+sil_dickens                n= 1048576 ideal    292715 bayt  2.233 bpb  1.55 MB/s
+log_Apache.log             n=  171239 ideal      7062 bayt  0.330 bpb  4.49 MB/s
+num_air.csv                n=  785065 ideal    177418 bayt  1.808 bpb  2.31 MB/s
+sil_samba                  n= 1048576 ideal     96823 bayt  0.739 bpb  3.20 MB/s
+TOPLAM 1156410 bayt 1.92 MB/s
+== eta alpha 0.002 0.25
+tr_wikipedia.txt           n= 1048576 ideal    305545 bayt  2.331 bpb  1.07 MB/s
+mdcat_golang__wiki.md      n= 1048576 ideal    277052 bayt  2.114 bpb  1.05 MB/s
+sil_dickens                n= 1048576 ideal    292791 bayt  2.234 bpb  1.06 MB/s
+log_Apache.log             n=  171239 ideal      7062 bayt  0.330 bpb  3.34 MB/s
+num_air.csv                n=  785065 ideal    177418 bayt  1.808 bpb  1.73 MB/s
+sil_samba                  n= 1048576 ideal     96831 bayt  0.739 bpb  2.37 MB/s
+TOPLAM 1156698 bayt 1.31 MB/s
+== eta alpha 0.005 0.25
+tr_wikipedia.txt           n= 1048576 ideal    305385 bayt  2.330 bpb  1.07 MB/s
+mdcat_golang__wiki.md      n= 1048576 ideal    276329 bayt  2.108 bpb  1.05 MB/s
+sil_dickens                n= 1048576 ideal    293652 bayt  2.240 bpb  1.06 MB/s
+log_Apache.log             n=  171239 ideal      6814 bayt  0.318 bpb  3.07 MB/s
+num_air.csv                n=  785065 ideal    176804 bayt  1.802 bpb  1.64 MB/s
+sil_samba                  n= 1048576 ideal     93604 bayt  0.714 bpb  2.33 MB/s
+TOPLAM 1152587 bayt 1.30 MB/s
+== eta alpha 0.002 0.1
+tr_wikipedia.txt           n= 1048576 ideal    304165 bayt  2.321 bpb  1.06 MB/s
+mdcat_golang__wiki.md      n= 1048576 ideal    275806 bayt  2.104 bpb  1.03 MB/s
+sil_dickens                n= 1048576 ideal    291221 bayt  2.222 bpb  1.03 MB/s
+log_Apache.log             n=  171239 ideal      6963 bayt  0.325 bpb  3.02 MB/s
+num_air.csv                n=  785065 ideal    176631 bayt  1.800 bpb  1.68 MB/s
+sil_samba                  n= 1048576 ideal     94961 bayt  0.724 bpb  2.44 MB/s
+TOPLAM 1149747 bayt 1.29 MB/s
+== eta alpha 0.01 0.1 W0 0.35
+TOPLAM 777463 bayt 1.16 MB/s
+== eta alpha 0.01 0.1 W0 0.8
+TOPLAM 778488 bayt 1.19 MB/s
+== eta alpha 0.03 0.1 W0 0.35
+TOPLAM 802579 bayt 1.17 MB/s
+== eta alpha 0.03 0.1 W0 0.8
+TOPLAM 802962 bayt 1.19 MB/s
+== eta alpha 0.1 0.1 W0 0.35
+TOPLAM 954583 bayt 1.19 MB/s
+== eta alpha 0.1 0.1 W0 0.8
+TOPLAM 954719 bayt 1.18 MB/s
+== eta alpha 0.002 0.1
+tr_wikipedia.txt           n= 1048576 ideal    297547 bayt  2.270 bpb  0.98 MB/s
+sil_dickens                n= 1048576 ideal    285445 bayt  2.178 bpb  0.98 MB/s
+num_air.csv                n=  785065 ideal    173749 bayt  1.771 bpb  1.46 MB/s
+TOPLAM 756742 bayt 1.08 MB/s
+== eta alpha 0.005 0.1
+tr_wikipedia.txt           n= 1048576 ideal    296104 bayt  2.259 bpb  0.94 MB/s
+sil_dickens                n= 1048576 ideal    285385 bayt  2.177 bpb  0.97 MB/s
+num_air.csv                n=  785065 ideal    172361 bayt  1.756 bpb  1.43 MB/s
+TOPLAM 753850 bayt 1.05 MB/s
