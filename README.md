@@ -40,7 +40,17 @@ Kurulu bir Türkçe modelle (`-m`), kısa belge ve mesajlarda kazanç büyüyor.
 - **CMX:** 11 bağlamlı karıştırıcı. Bağlamlar: kelime (Türkçe `İ/ı` katlamalı), üst satırdaki alan, sütun, eşleşme modeli ve ikili kayıt uzunluğu. Ardından iki katmanlı karıştırma ve SSE.
 - **Planlayıcı:** dosyayı 64 KiB sınırlarında parçalar. Her parça için ham, zstd, D1/D2 sayı dönüşümü ve CMX arasından en küçüğünü seçer. Sonuç asla `zstd + 32 bayt`tan büyük olmaz.
 - **Kurulu model (kodek 8):** Türkçe metinle önceden eğitilmiş CMX. Dosya, modelin CRC'sini taşır. Model eksikse açmayı reddeder.
-- **Bağımsız mesaj kipi:** her mesaj aynı değişmez modelden başlar. Bir mesajın kaybolması veya sıranın değişmesi diğerlerini bozmaz.
+- **Bağımsız mesaj kipi (`efex mc` / `efex mx`):** her satır ayrı bir mesajdır ve aynı değişmez modelden başlar. Bir mesajın kaybolması veya sıranın değişmesi diğerlerini bozmaz. Model dosyası verilmezse gömülü metin kullanılır. Ayrılmış 3000 test mesajında (118.651 bayt, her mesaj ayrı kodlandı):
+
+  | Yöntem | Bayt |
+  |---|---:|
+  | Brotli‑11 | 129.028 |
+  | zstd‑19, başlıksız çerçeve, gömülü metin sözlük olarak | 117.148 |
+  | **EFEX, gömülü metin (model dosyası yok)** | **63.062** |
+  | zstd‑19, başlıksız çerçeve, 64 KB mesaj metni sözlük olarak | 96.666 |
+  | **EFEX, aynı 64 KB metin model olarak (`-m`)** | **46.475** |
+
+  Mesaj başına kodlama ve çözme yaklaşık 3,5 ms sürer. Sürenin çoğu eğitilmiş modelin kopyalanmasıdır. Mesaj kayıtlarında sağlama toplamı yoktur: bozulan bir kayıt bazen hatasız ama yanlış açılır. Bütünlük gerekiyorsa dosyayı `-r` ya da `-p` ile şifreleyin; age her bozulmayı yakalar.
 - **Güvenli okuyucu:** CRC, ofset, pencere ve kanonik sonlandırma denetlenir. Testlerde bozuk dosyalar ya reddedildi ya da yine doğru çıktı verdi.
 - **EFEX 3.0 uyumu:** `-rev1` ile üretilen dosyalar, 3.0 Python referansıyla bayt bayt aynıdır.
 - **Şifreleme:** sıkıştırılmış dosya, standart bir age v1 dosyasının içine konur. Kendi kripto tasarımı yoktur: libsodium 1.0.23 üzerinde kuantum sonrası hibrit anahtar (ML-KEM-768 + X25519, yani X-Wing, HPKE ile; age 1.4'ün varsayılanı), klasik X25519 anahtar ve scrypt parola desteklenir. Zırhsız 110 resmî C2SP test vektörünün hepsi geçti, 18 hibrit vektör dahil. Resmî `age` 1.4 ile her iki yönde ve her iki anahtar türüyle açılıyor; yanlış anahtar, yanlış parola ve bozuk dosya reddediliyor. Hibrit ve klasik alıcıları aynı dosyada karıştırmak reddedilir, çünkü kuantum sonrası korumayı boşa çıkarır.
@@ -67,6 +77,7 @@ efex c -solid ...                            # tek parça: en küçük çıktı,
 efex keygen anahtar.txt                      # kuantum sonrası hibrit anahtar (age1pq...); -classic ile X25519
 efex c -r age1... girdi.md cikti.age         # sıkıştır ve şifrele; açarken: efex d -i anahtar.txt cikti.age geri.md
 efex c -p girdi.md cikti.age                 # parolayla (EFEX_PASSPHRASE ya da terminalden sorar)
+efex mc mesajlar.txt mesajlar.efm            # her satır bağımsız bir mesaj; açmak için: efex mx mesajlar.efm geri.txt
 efex b dosya...                              # ölçüm; dosya yazmaz
 ```
 
@@ -134,7 +145,17 @@ With an installed Turkish model (`-m`), the gain grows on short documents and me
 - **CMX:** a mixer with 11 contexts. They cover words (with Turkish `İ/ı` folding), the field one line above, the column, a match model and binary record length. Two mixing layers and SSE follow.
 - **Planner:** cuts the file at 64 KiB boundaries and picks the smallest of raw, zstd, D1/D2 numeric delta and CMX for each part. The output is never larger than `zstd + 32 bytes`.
 - **Installed model (codec 8):** CMX pre-trained on Turkish text. The file carries the model's CRC and is refused if the model is missing.
-- **Independent message mode:** every message starts from the same immutable model, so losing or reordering one message never breaks the others.
+- **Independent message mode (`efex mc` / `efex mx`):** every line is one message and starts from the same immutable model, so losing or reordering one message never breaks the others. Without a model file the built-in text is used. On 3,000 held-out test messages (118,651 bytes, each message coded on its own):
+
+  | Method | Bytes |
+  |---|---:|
+  | Brotli‑11 | 129,028 |
+  | zstd‑19, magicless frames, built-in text as dictionary | 117,148 |
+  | **EFEX, built-in text (no model file)** | **63,062** |
+  | zstd‑19, magicless frames, 64 KB message text as dictionary | 96,666 |
+  | **EFEX, the same 64 KB text as model (`-m`)** | **46,475** |
+
+  Encoding plus decoding takes about 3.5 ms per message, mostly for copying the trained model. Message records carry no checksum: a damaged record sometimes decodes without an error but to the wrong text. When integrity matters, encrypt the file with `-r` or `-p`; age catches every change.
 - **Bounded reader:** checks CRCs, offsets, the window size and canonical termination. In testing, corrupted files were either rejected or still decoded correctly.
 - **EFEX 3.0 compatibility:** files written with `-rev1` are byte-identical to the 3.0 Python reference.
 - **Encryption:** the compressed file is placed inside a standard age v1 file. There is no home-made cryptography. On libsodium 1.0.23 it supports post-quantum hybrid keys (ML-KEM-768 + X25519, that is X-Wing through HPKE; the age 1.4 default), classic X25519 keys and scrypt passphrases. All 110 non-armored C2SP test vectors pass, including 18 hybrid ones. Files open both ways with the reference `age` 1.4 with either key type, and wrong keys, wrong passphrases and damaged files are rejected. Mixing hybrid and classic recipients in one file is refused, because it would undo the post-quantum protection.
@@ -161,6 +182,7 @@ efex c -solid ...                       # one part: smallest output, no parallel
 efex keygen key.txt                     # post-quantum hybrid key (age1pq...); X25519 with -classic
 efex c -r age1... in.md out.age         # compress and encrypt; decrypt with: efex d -i key.txt out.age back.md
 efex c -p in.md out.age                 # passphrase (EFEX_PASSPHRASE, or asked on the terminal)
+efex mc messages.txt messages.efm       # every line is an independent message; decode: efex mx messages.efm back.txt
 efex b files...                         # benchmark; writes no files
 ```
 

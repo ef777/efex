@@ -1,5 +1,6 @@
 // efex: command line tool for EFX3 files, optionally inside an age v1 encrypted file.
 #include "container.hpp"
+#include "message.hpp"
 #ifdef EFEX_AGE
 #include "age.hpp"
 #endif
@@ -24,6 +25,7 @@ static int usage() { std::cerr <<
     "efex d [-m model.efx] [-j N] [-f] [-i identity.txt] [-p] in out\n"
     "efex keygen [-classic] identity.txt  (post-quantum ML-KEM-768 + X25519 key, or X25519 with -classic; prints the public key)\n"
     "efex t file... | efex l file | efex b file...\n"
+    "efex mc [-m model.efx] lines.txt out.efm | efex mx [-m model.efx] in.efm lines.txt  (each line is an independent message)\n"
     "-mid: six-context model, about twice as fast. -solid: one CMX part up to 16 MiB (default 1 MiB parts decode in parallel).\n"
     "Files over one part: long repeats across parts become references first (-nodedup turns this off).\n"
     "-p reads the passphrase from EFEX_PASSPHRASE or asks on the terminal. Encrypted output is a standard age v1 file.\n"; return 2; }
@@ -69,6 +71,21 @@ int main(int c, char** v) { try {
     if (cmd == "d" && a.size() == 2) { Bytes y = unseal(load(a[0])); save(a[1], unpack(y.data(), y.size(), L), force); return 0; }
     if (cmd == "t") { for (auto& f : a) { Bytes y = unseal(load(f)); std::cout << f << " OK " << unpack(y.data(), y.size(), L).size() << "\n"; } return 0; }
     if (cmd == "l" && a.size() == 1) { Bytes y = unseal(load(a[0])); Parsed p = parse(y.data(), y.size(), L); std::cout << "rev " << p.rev << " kind " << p.kind << " raw " << p.raw << "\n"; for (auto& r : p.rows) std::cout << r.off << " " << r.poff << " codec " << int(r.codec) << "\n"; return 0; }
+    if ((cmd == "mc" || cmd == "mx") && a.size() == 2) { // message mode: every line is one record that decodes on its own
+        static const char MG[5] = {'E', 'F', 'X', 'M', 1}; const Prior pr(prior.empty() ? builtin_b1() : prior); Session ss(pr); Bytes x = load(a[0]), out;
+        auto put = [&](size_t n) { while (n >= 128) { out.push_back(u8(n | 128)); n >>= 7; } out.push_back(u8(n)); };
+        if (cmd == "mc") { out.assign(MG, MG + 5); size_t msgs = 0, i = 0;
+            while (i < x.size()) { size_t j = i; while (j < x.size() && x[j] != '\n') j++; Bytes m(x.begin() + long(i), x.begin() + long(j)), y = ss.encode(m);
+                if (ss.decode(y) != m) throw Error("self check failed"); put(y.size()); out.insert(out.end(), y.begin(), y.end()); msgs++; i = j + 1; }
+            if (!x.empty() && x.back() != '\n') out.push_back(0); // marks a last line without a line end
+            save(a[1], seal(out), force); std::cout << msgs << " messages, " << x.size() << " -> " << out.size() << " bytes (model " << pr.id << ")\n"; return 0; }
+        x = unseal(x); if (x.size() < 5 || memcmp(x.data(), MG, 5)) throw Error("not an EFEX message file");
+        size_t i = 5; bool noeol = false;
+        while (i < x.size()) { if (i + 1 == x.size() && x[i] == 0) { noeol = true; break; }
+            size_t n = 0; for (int k = 0;; k++) { if (k == 4 || i == x.size()) throw Error("message file: length"); u8 b = x[i++]; n |= size_t(b & 127) << (7 * k); if (b < 128) break; }
+            if (!n || n > x.size() - i) throw Error("message file: truncated"); Bytes m = ss.decode(Bytes(x.begin() + long(i), x.begin() + long(i + n))); i += n;
+            out.insert(out.end(), m.begin(), m.end()); out.push_back('\n'); }
+        if (noeol && !out.empty()) out.pop_back(); save(a[1], out, force); return 0; }
     if (cmd == "b") { for (auto& f : a) { Bytes x = load(f); Report r; auto t0 = now(); Bytes y = pack(x, o, &r); auto t1 = now(); bool ok = unpack(y.data(), y.size(), L) == x; auto t2 = now();
         printf("%s %zu %zu %s %.3f %.3f %zu %s\n", f.substr(f.find_last_of("/\\") + 1).c_str(), x.size(), y.size(), r.kind >= 2 ? r.codecs.c_str() : r.kind ? "Z" : "R", sec(t1 - t0), sec(t2 - t1), r.tried, ok ? "ok" : "FAIL"); fflush(stdout); if (!ok) return 1; } return 0; }
     return usage(); } catch (const std::exception& e) { std::cerr << "efex: " << e.what() << "\n"; return 1; } }

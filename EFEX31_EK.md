@@ -85,6 +85,7 @@ Ayar kararları `corpus/dev` üzerinde verildi; sonuçlar ayrılmış `corpus/te
 | Gömülü metnin boyu (ayar kümesi) | 32 KiB −%9,2, 64 KiB −%11,1, 128 KiB −%12,6, 512 KiB −%14,6 (gerçek metinle). Eğitim süresi yüzünden 64 KiB seçildi |
 | Durum önbelleği | küçük dosyada açma 0,69 s → 0,18 s. Bozuk önbellek reddedilip yeniden eğitildi |
 | Metin testiyle Markdown bayrağı | her zaman açık bayrak ikili Silesia dosyalarında +%0,3–2,1 kaybettiriyordu; metin testiyle 14 dosyalık küme 2.120.498 → 2.115.570 |
+| Mesaj komutu (`efex mc` / `mx`), gömülü metinle | ayrılmış 3000 mesaj (118.651 bayt): 63.062; başlıksız zstd‑19 + aynı metin sözlük 117.148, Brotli‑11 129.028. 64 KB mesaj modeliyle 46.475 (zstd + aynı metin 96.666). ASan altında 120 bozuk dosyada bellek hatası yok; 8'i sağlama toplamı olmadığı için hatasız açıldı |
 | Uzun tekrar ayıklama (kind 3), yalnız metin parçalarında | 8 MB Markdown (eğitim kümesinden): bkz. README. Ayrılmış Silesia birleşiminde devreye girmiyor, ayrılmış 5 MB Markdown'da tekrar az |
 | İki dilli kurulu model (`-m`, 256 KB) | 139 Markdown −%11,4 (modelsiz CMX'e göre), Türkçe belgelerde Türkçe modele göre +%5,4 |
 
@@ -99,6 +100,11 @@ Ayar kararları `corpus/dev` üzerinde verildi; sonuçlar ayrılmış `corpus/te
 | Parçaları önbilgiyle ısıtıp bölmek | 256 KiB parçada bölme kaybı %9,3 → %4,9; yeterli değil |
 | Çatallanan model (parça i, ata parçanın bitiş durumundan başlar) | 1 MB dosyada yıldız düzeni kaybı %10 → %1,5–2, ama 8 MB'da omurga düzeninde bile +%7,5; biçime eklenmedi |
 | Uzun tekrar ayıklama, her yerde | 4 MB karışık dosyada +%2,9, ikili Silesia birleşiminde +%1,8. Bu yüzden yalnız parçalar arası ve yalnız metin |
+| Dolaylı bağlam (son 1–2 baytı izleyen baytların geçmişi), 12. bağlam olarak, 5 tür | ayar kümesinde 316.783 → 317.044–317.431 (+%0,08–0,20). Benimsenmedi |
+| Slot dolgusunda 8 bitlik hızlı sayaçlar (bağlam başına üçüncü girdi) | toplam −%0,07, ortalama bit/bayt 2,5437 → 2,5517–2,5658 (küçük dosyalar kötüleşti) |
+| Dosya başına öğrenme hızı seçimi (kodlayıcı arar, bayrağa yazar) | en iyi ayar dosya bazında seçilse bile toplam yalnız −%0,09 |
+| 1 MiB parçaları gömülü metinle ısıtmak | Markdown ve Türkçede −%0,4–0,7, İngilizce düzyazı, log ve CSV'de +%0,25–0,72; toplam −%0,30 |
+| Küçük hatada karıştırıcı eğitimini atlamak | eşik 2000'de kullanıcı CPU süresi 12,46 → 11,75 s (yaklaşık −%6, gürültü ±0,7 s), boyut +%0,03 |
 | Daha küçük parçalarla paralel açma (`-part 256`, `-part 128`; `results/test_paralel.txt`) | 5 MB Markdown: 853.876 → 923.803 (+%8,2) ve 963.486 (+%12,8); açma 13,97 s → 10,42 s. Başka bir yük altında hız kazancı kaybı karşılamadı |
 | PGO ve `-march=native` | 0,186 → 0,179 ve 0,184 MB/sn; fark yok |
 | 128 KiB sentetik gömülü metin | 64 KiB'a göre yalnız −%0,9 daha; eğitim süresi iki kat. Benimsenmedi |
