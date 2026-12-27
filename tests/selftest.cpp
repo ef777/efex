@@ -49,6 +49,20 @@ int main(int c, char** v) {
       Bytes p = zdict_encode(D, doc); CHECK(zdict_decode(&D, p.data(), p.size(), doc.size()) == doc); CHECK(rejects([&] { zdict_decode(&D, p.data(), p.size(), doc.size() + 1); }));
       bool all = true; for (size_t n = 0; n < p.size(); n++) all &= rejects([&] { zdict_decode(&D, p.data(), n, doc.size()); }); CHECK(all);
       Bytes e = Bytes(4, 0); for (int k = 0; k < 4; k++) e[size_t(k)] = u8(crc32(D) >> (8 * k)); Bytes z = zc(doc); e.insert(e.end(), z.begin(), z.end()); CHECK(zdict_decode(&D, e.data(), e.size(), doc.size()) == doc); }
+    // turbo profile: one zstd pass; the same bytes for every thread count; with a dictionary, parts use it and need it to open
+    { Bytes x = big; while (x.size() < (size_t(3) << 20)) x.insert(x.end(), big.begin(), big.end()); x.resize((size_t(3) << 20) + 777);
+      Options o; o.archive = false; o.turbo = 3; Limits Q; Report rp; o.threads = 1; Bytes y1 = pack(x, o, &rp); CHECK(rp.kind == 1); o.threads = 8; Bytes y8 = pack(x, o); CHECK(y1 == y8);
+      CHECK(unpack(y8.data(), y8.size(), Q) == x); CHECK(y8.size() < x.size() / 2);
+      o.turbo = 1; Bytes a1 = pack(x, o); o.turbo = 9; Bytes a9 = pack(x, o); CHECK(unpack(a1.data(), a1.size(), Q) == x && unpack(a9.data(), a9.size(), Q) == x); CHECK(a9.size() <= a1.size());
+      Bytes e; o.turbo = 3; CHECK(pack(e, o).size() > 0 && unpack(pack(e, o).data(), pack(e, o).size(), Q).empty());
+      Bytes one = pack(doc, o); CHECK(unpack(one.data(), one.size(), Q) == doc);
+      static const char* W[] = {"ve", "bir", "bu", "için", "olarak", "ile", "daha", "çok", "belge", "metin"}; std::mt19937 wg(5); Bytes wt; while (wt.size() < 300000) { Bytes q = B(W[wg() % 10]); wt.insert(wt.end(), q.begin(), q.end()); wt.push_back(' '); }
+      std::vector<size_t> sz; Bytes smp; for (size_t i = 0; i + 300 <= 150000; i += 300) { smp.insert(smp.end(), wt.begin() + long(i), wt.begin() + long(i) + 300); sz.push_back(300); }
+      Bytes D(16384); const size_t dn = ZDICT_trainFromBuffer(D.data(), D.size(), smp.data(), sz.data(), unsigned(sz.size())); D.resize(ZDICT_isError(dn) ? 0 : dn); CHECK(is_zdict(D));
+      const Bytes sd(wt.begin() + 200000, wt.begin() + 200900); o.zdict = &D; Report r2; Bytes yd = pack(sd, o, &r2); CHECK(r2.kind == 2 && r2.codecs == "E");
+      CHECK(rejects([&] { unpack(yd.data(), yd.size(), Q); })); Q.zdict = &D; CHECK(unpack(yd.data(), yd.size(), Q) == sd);
+      Bytes D2 = D; D2.back() ^= 1; Limits Q2; Q2.zdict = &D2; CHECK(rejects([&] { unpack(yd.data(), yd.size(), Q2); }));
+      Bytes big2 = x; Bytes yb = pack(big2, o); CHECK(unpack(yb.data(), yb.size(), Q) == big2); o.threads = 1; CHECK(pack(big2, o) == yb); }
     Limits L; L.max_output = 1 << 22; L.threads = 1; int same = 0;
     for (auto& f : files) { for (size_t n = 0; n < f.size(); n += f.size() > 900 && n > 100 ? 23 : 1) CHECK(rejects([&] { unpack(f.data(), n, L); })); Bytes t = f; t.push_back(0); CHECK(rejects([&] { unpack(t.data(), t.size(), L); })); }
     auto fix = [](Bytes& f) { u64 n = get(&f[16], 4); if (n * 24 + 32 <= f.size()) { u32 k = crc32(&f[32], size_t(n * 24)); for (int i = 0; i < 4; i++) f[24 + i] = u8(k >> (8 * i)); } u32 k = crc32(f.data(), 28); for (int i = 0; i < 4; i++) f[28 + i] = u8(k >> (8 * i)); };

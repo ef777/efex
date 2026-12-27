@@ -2,11 +2,51 @@
 
 **Türkçe** · [English](#english)
 
-EFEX, kayıpsız bir sıkıştırıcıdır. Çekirdeği tamsayı bağlam karıştırmadır (context mixing). C++20 ile yazıldı ve CPU'da çalışır. Türkçe ve İngilizce metin, Markdown, log ve CSV gibi kayıt verileri için ayarlandı. Hedefi en küçük çıktıdır; hız ikinci plandadır.
+EFEX, kayıpsız bir sıkıştırıcıdır. Çekirdeği tamsayı bağlam karıştırmadır (context mixing). C++20 ile yazıldı ve CPU'da çalışır. Türkçe ve İngilizce metin, Markdown, log ve CSV gibi kayıt verileri için ayarlandı. İki ana kullanımı var: üretim için zstd hızında çalışan turbo kip ve arşiv için en küçük çıktıyı veren bağlam karıştırma.
 
-> **Sürüm 3.5 · araştırma prototipi.** 3.5'te yeni: sözlüklü hızlı kip (kodek 14, aşağıda); sözlük verilmediğinde 3.5, 3.4 ile aynı dosyaları üretir. Ölçülen bütün sıkıştırıcılardan daha küçük çıktı veriyor: küçük Markdown ve Türkçe belgelerde %9–16, büyük dosyalarda %3–4. Buna karşılık yavaş: açma yaklaşık 0,5 MB/sn, zstd ise yüzlerce MB/sn. Şifreleme standart age v1 biçimindedir. Dosya biçimi değişebilir.
+> **Sürüm 3.6.** 3.6'da yeni: üretim için turbo kip (`-turbo`, `-level N`, aşağıda). Diğer kipler 3.5 ile aynı dosyaları üretir. Bağlam karıştırma kipi ölçülen bütün sıkıştırıcılardan daha küçük çıktı veriyor: küçük Markdown ve Türkçe belgelerde %9–16, büyük dosyalarda %3–4. Ama yavaş: açma yaklaşık 0,5 MB/sn. Şifreleme standart age v1 biçimindedir. Dosya biçimi değişebilir.
 
 Ayrıntılı rapor: [`REPORT.md`](REPORT.md). Modeller ve lisansları: [`MODELS.md`](MODELS.md). Bütün deneyler ve olumsuz sonuçlar: [`EFEX31_EK.md`](EFEX31_EK.md).
+
+## Üretimde kullanım (3.6)
+
+Hız gerekiyorsa `-turbo` kullanın. Bu kip tek geçişte, bütün çekirdeklerle zstd çalıştırır ve yöntem araması yapmaz; hızı zstd'ninkiyle aynıdır. Çıktı yine bir EFEX dosyasıdır: aynı `efex d` ile açılır, şifreleme (`-r`, `-p`) ve sözlük (`-m`) çalışır. Çıktı, çekirdek sayısından ve işletim sisteminden bağımsız olarak bayt bayt aynıdır.
+
+| İhtiyaç | Komut | Sonuç |
+|---|---|---|
+| Hız | `efex c -turbo` | zstd-3 hızı ve oranı |
+| Hız, küçük Türkçe belgeler | `efex c -turbo -m tr_sozluk_256k.zdict` | sözlüksüz turbodan %11 küçük |
+| Küçük çıktı, hızlı açma | `efex c -level 19 -m tr_sozluk_256k.zdict` | Brotli-11'den %13 küçük, 4 kat hızlı sıkıştırır |
+| En küçük çıktı (arşiv) | `efex c` | açma yaklaşık 0,5 MB/s |
+
+`-level N` (1–19) düzeyi seçer; `-turbo` düzey 3'tür. `-j N` çekirdek sayısını belirler (varsayılan 4).
+
+**11,5 MB karışık veri** (Silesia, CSV, Markdown; 8 çekirdek):
+
+| Kip | Bayt | Sıkıştırma | Açma |
+|---|---:|---:|---:|
+| `-level 1` | 3.361.445 | 136 MB/s | 372 MB/s |
+| `-turbo` | 3.045.000 | 157 MB/s | 300 MB/s |
+| `-level 9` | 2.739.728 | 45 MB/s | 320 MB/s |
+| `-level 19` | 2.495.551 | 2,9 MB/s | 353 MB/s |
+| `-fast` | 2.484.092 | 0,9 MB/s | 576 MB/s |
+| varsayılan (bağlam karıştırma) | 1.780.008 | 0,2 MB/s | 0,9 MB/s |
+
+**168 Türkçe belge** (ortalama 9,4 KB, her biri ayrı dosya):
+
+| Kip | Bayt | Sıkıştırma | Açma |
+|---|---:|---:|---:|
+| zstd-3 (python-zstandard, aynı makine) | 632.810 | 63 MB/s | 258 MB/s |
+| `-turbo` | 638.186 | 58 MB/s | 214 MB/s |
+| `-turbo -m tr_sozluk_256k.zdict` | 566.045 | 32 MB/s | 126 MB/s |
+| Brotli-11 | 554.397 | 0,6 MB/s | 145 MB/s |
+| `-level 19 -m tr_sozluk_256k.zdict` | **479.658** | 2,2 MB/s | 123 MB/s |
+
+EFEX satırları `efex b` ile süreç içinde ölçüldü; dosya okuma ve yazma dahil değil. Yalnız 11,5 MB tablosundaki varsayılan kip satırı komut satırından ölçüldü (dosya işlemleri dahil). Makinede başka bir program da çalışıyordu; sayılar yaklaşıktır.
+
+- **Yeni bir yöntem değil:** turbo kip zstd'nin kendisidir. Kazanç, tek araçta hız, şifreleme, sözlük ve arşiv kipinin birlikte bulunması.
+- **Komut satırı ek yükü:** her `efex` çağrısı yaklaşık 10 ms başlangıç harcar ve kaydetmeden önce dosyayı geri açıp denetler. Çok sayıda küçük dosyada bu süre baskın olur.
+- **Sözlük:** iki uçta aynı sözlük dosyası bulunmalı; yanlış ya da eksik sözlükle açma reddedilir.
 
 ## Önce ve şimdi
 
@@ -78,12 +118,12 @@ Sıkıştırılmış dosya, standart bir age v1 dosyasının içine konur. Kendi
 
 ## Hazır program
 
-[v3.5 sürümünde](https://github.com/ef777/efex/releases/tag/v3.5) derlenmiş programlar var; derlemeden kullanılabilir. İkisi de şifreleme desteğiyle derlendi ve AVX2'li 64 bit x86 işlemci ister (2013 ve sonrası Intel, 2015 ve sonrası AMD).
+[v3.6 sürümünde](https://github.com/ef777/efex/releases/tag/v3.6) derlenmiş programlar var; derlemeden kullanılabilir. İkisi de şifreleme desteğiyle derlendi ve AVX2'li 64 bit x86 işlemci ister (2013 ve sonrası Intel, 2015 ve sonrası AMD).
 
 | Dosya | Sistem |
 |---|---|
-| `efex-3.5-windows-x64.exe` | Windows 10/11, 64 bit |
-| `efex-3.5-linux-x86_64` | Linux, 64 bit, statik bağlı (kütüphane gerekmez) |
+| `efex-3.6-windows-x64.exe` | Windows 10/11, 64 bit |
+| `efex-3.6-linux-x86_64` | Linux, 64 bit, statik bağlı (kütüphane gerekmez) |
 
 `SHA256SUMS.txt` ile indirilen dosyayı doğrulayın. Windows ve Linux sürümleri aynı girdiden bayt bayt aynı dosyayı üretir.
 
@@ -108,6 +148,8 @@ efex mc [-k 50] mesajlar.txt m.efm         # her satır bir mesaj; açmak için:
 efex c -mid ...                            # 6 bağlamlı model, yaklaşık 2 kat hızlı
 efex c -fast ...                           # yalnız zstd ailesi, hızlı açılır
 efex c -fast -m tr_sozluk_256k.zdict a.txt o.efx  # sözlüklü hızlı kip; açarken de aynı -m
+efex c -turbo girdi.log o.efx              # üretim: zstd hızında, bütün çekirdeklerle
+efex c -level 19 -m tr_sozluk_256k.zdict a.txt o.efx  # turbo, düzey 19, sözlüklü
 efex version
 ```
 
@@ -137,7 +179,9 @@ Ayrılmış 50 sentetik saha dosyasında (her biri 13.824 bayt, 144 kayıt) orta
 
 Karşılaştırma için: aynı dosyayı EFEX 3.4 tek başına 3.092 bayta, gönderici de eski kayıtları bildiğinde ortak depoyla 876–982 bayta sıkıştırıyor. Bu kazanç, alıcının kayıt şemasını ve değişim türlerini bilmesinden geliyor; genel dosyalar için geçerli değil. Değişim tanınan türün dışındaysa yeni alıcı belgenin yönteminden daha pahalı. Veriler sentetik. Ayrıntılar `REPORT.md` §4'te.
 
-## Araştırma: dil modeliyle sıkıştırma
+## Araştırma: dil modeliyle sıkıştırma (durduruldu)
+
+Bu yol üretim için çok yavaş olduğundan durduruldu ve ürüne girmeyecek. Sonuçlar kayıt için duruyor.
 
 Küçük, açık lisanslı bir dil modeli (Qwen2.5-0.5B, Apache-2.0) işlemcide çalıştırılıp her baytın olasılığı ölçüldü. Ölçüm, modelin eğitiminden sonra yazılmış iki belgede yapıldı (`REPORT.md` ve `EFEX31_EK.md`'nin ilk 12.000'er karakteri, toplam 25.978 bayt).
 
@@ -171,11 +215,51 @@ Kod: `research/llm_bits.py`, `research/llm_mix.py`, `research/cmxcost.cpp`, `res
 <a name="english"></a>
 # EFEX (English)
 
-EFEX is a lossless compressor built on integer-only context mixing. It is written in C++20 and runs on the CPU. It is tuned for Turkish and English text, Markdown, and record-like data such as logs and CSV. It aims for the smallest output and puts speed second.
+EFEX is a lossless compressor built on integer-only context mixing. It is written in C++20 and runs on the CPU. It is tuned for Turkish and English text, Markdown, and record-like data such as logs and CSV. It has two main uses: a turbo mode for production that runs at zstd speed, and context mixing for archives, which gives the smallest output.
 
-> **Version 3.5 · research prototype.** New in 3.5: a fast mode with a dictionary (codec 14, below); without a dictionary, 3.5 produces the same files as 3.4. It gives smaller output than every compressor measured: 9–16% on small Markdown and Turkish documents, 3–4% on large files. It is slow: about 0.5 MB/s to decompress, against hundreds of MB/s for zstd. Encryption uses the standard age v1 format. The file format may change.
+> **Version 3.6.** New in 3.6: a turbo mode for production (`-turbo`, `-level N`, below). The other modes produce the same files as 3.5. The context-mixing mode gives smaller output than every compressor measured: 9–16% on small Markdown and Turkish documents, 3–4% on large files. But it is slow: about 0.5 MB/s to decompress. Encryption uses the standard age v1 format. The file format may change.
 
 Detailed report: [`REPORT.md`](REPORT.md). Models and their licences: [`MODELS.md`](MODELS.md). Every experiment and negative result: [`EFEX31_EK.md`](EFEX31_EK.md) (Turkish).
+
+## Production use (3.6)
+
+When speed matters, use `-turbo`. It runs zstd in one pass on all cores with no method search, so it runs at zstd's speed. The output is still an EFEX file: the same `efex d` opens it, and encryption (`-r`, `-p`) and dictionaries (`-m`) work. The output is the same bytes whatever the core count or operating system.
+
+| Need | Command | Result |
+|---|---|---|
+| Speed | `efex c -turbo` | zstd-3 speed and ratio |
+| Speed, small Turkish documents | `efex c -turbo -m tr_sozluk_256k.zdict` | 11% smaller than turbo without a dictionary |
+| Small output, fast decoding | `efex c -level 19 -m tr_sozluk_256k.zdict` | 13% smaller than Brotli-11, compresses 4 times faster |
+| Smallest output (archive) | `efex c` | decodes at about 0.5 MB/s |
+
+`-level N` (1–19) picks the level; `-turbo` is level 3. `-j N` sets the core count (default 4).
+
+**11.5 MB of mixed data** (Silesia, CSV, Markdown; 8 cores):
+
+| Mode | Bytes | Compress | Decompress |
+|---|---:|---:|---:|
+| `-level 1` | 3,361,445 | 136 MB/s | 372 MB/s |
+| `-turbo` | 3,045,000 | 157 MB/s | 300 MB/s |
+| `-level 9` | 2,739,728 | 45 MB/s | 320 MB/s |
+| `-level 19` | 2,495,551 | 2.9 MB/s | 353 MB/s |
+| `-fast` | 2,484,092 | 0.9 MB/s | 576 MB/s |
+| default (context mixing) | 1,780,008 | 0.2 MB/s | 0.9 MB/s |
+
+**168 Turkish documents** (9.4 KB on average, each a separate file):
+
+| Mode | Bytes | Compress | Decompress |
+|---|---:|---:|---:|
+| zstd-3 (python-zstandard, same machine) | 632,810 | 63 MB/s | 258 MB/s |
+| `-turbo` | 638,186 | 58 MB/s | 214 MB/s |
+| `-turbo -m tr_sozluk_256k.zdict` | 566,045 | 32 MB/s | 126 MB/s |
+| Brotli-11 | 554,397 | 0.6 MB/s | 145 MB/s |
+| `-level 19 -m tr_sozluk_256k.zdict` | **479,658** | 2.2 MB/s | 123 MB/s |
+
+EFEX rows were measured in-process with `efex b`, without file reading and writing. Only the default-mode row in the 11.5 MB table was measured from the command line, file handling included. Another program was running on the machine, so the numbers are approximate.
+
+- **Not a new method:** turbo mode is zstd itself. What it adds is speed, encryption, dictionaries and the archive mode in one tool.
+- **Command-line overhead:** each `efex` call spends about 10 ms starting up, and it decodes the file again to check it before saving. With many small files this time dominates.
+- **Dictionary:** both ends need the same dictionary file; a wrong or missing dictionary is refused.
 
 ## Then and now
 
@@ -247,12 +331,12 @@ The compressed file goes inside a standard age v1 file. There is no home-made cr
 
 ## Prebuilt program
 
-The [v3.5 release](https://github.com/ef777/efex/releases/tag/v3.5) has compiled programs that run without building. Both include encryption and need a 64-bit x86 CPU with AVX2 (Intel from 2013, AMD from 2015).
+The [v3.6 release](https://github.com/ef777/efex/releases/tag/v3.6) has compiled programs that run without building. Both include encryption and need a 64-bit x86 CPU with AVX2 (Intel from 2013, AMD from 2015).
 
 | File | System |
 |---|---|
-| `efex-3.5-windows-x64.exe` | Windows 10/11, 64-bit |
-| `efex-3.5-linux-x86_64` | Linux, 64-bit, statically linked (no libraries needed) |
+| `efex-3.6-windows-x64.exe` | Windows 10/11, 64-bit |
+| `efex-3.6-linux-x86_64` | Linux, 64-bit, statically linked (no libraries needed) |
 
 Check the download against `SHA256SUMS.txt`. The Windows and Linux builds produce the same bytes from the same input.
 
@@ -277,6 +361,8 @@ efex mc [-k 50] messages.txt m.efm         # one message per line; to open: efex
 efex c -mid ...                            # six-context model, about twice as fast
 efex c -fast ...                           # zstd family only, fast to decode
 efex c -fast -m tr_sozluk_256k.zdict a.txt o.efx  # fast mode with a dictionary; decoding needs the same -m
+efex c -turbo in.log o.efx                 # production: zstd speed, all cores
+efex c -level 19 -m tr_sozluk_256k.zdict a.txt o.efx  # turbo at level 19 with a dictionary
 efex version
 ```
 
@@ -306,7 +392,9 @@ Mean bytes over 50 held-out synthetic field files (13,824 bytes, 144 records eac
 
 For comparison: EFEX 3.4 alone compresses the same file to 3,092 bytes, and to 876–982 bytes with a shared store when the sender also knows the old records. The gain comes from the receiver knowing the record schema and the kinds of change; it does not carry over to general files. When a change is outside the recognised kinds, the new receiver costs more than the package's method. The data is synthetic. Details in `REPORT.md` §4.
 
-## Research: compression with a language model
+## Research: compression with a language model (stopped)
+
+This line of work is stopped because it is far too slow for production; it will not go into the product. The results stay for the record.
 
 A small open language model (Qwen2.5-0.5B, Apache-2.0) was run on the CPU to measure the probability of every byte. The test used two documents written after the model was trained (the first 12,000 characters of `REPORT.md` and `EFEX31_EK.md`, 25,978 bytes in all).
 

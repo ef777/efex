@@ -1,0 +1,19 @@
+EFEX 3.6 turbo; 8 cekirdek, WSL, efex b (surec ici).
+== 3.5 ile ayni mi
+ayni 46 farkli 0
+== big.bin
+-level 1: big.bin 11534336 3361445 Z 0.077272 0.030686 0 ok
+-turbo: big.bin 11534336 3045000 Z 0.076551 0.037249 0 ok
+-level 9: big.bin 11534336 2739728 Z 0.223436 0.036541 0 ok
+-level 19: big.bin 11534336 2495551 Z 3.794596 0.034453 0 ok
+-fast: big.bin 11534336 2484092 11112111111 13.000642 0.025641 33 ok
+== md1.md
+-level 1: md1.md 1048576 287353 Z 0.016989 0.004071 0 ok
+-turbo: md1.md 1048576 259517 Z 0.020409 0.004005 0 ok
+-level 9: md1.md 1048576 228695 Z 0.054903 0.003965 0 ok
+-level 19: md1.md 1048576 207929 Z 0.488879 0.005029 0 ok
+-fast: md1.md 1048576 207924 Z 2.452628 0.002834 3 ok
+== 168 belge (her biri ayri, ayni surecte)
+-turbo                           638186  c   60.0 MB/s  d  217.2 MB/s
+-turbo -m build/tr_sozluk_256k.zdict   566045  c   32.3 MB/s  d  130.5 MB/s
+-level 19 -m build/tr_sozluk_256k.zdict   479658  c    2.2 MB/s  d  133.6 MB/s

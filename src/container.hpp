@@ -28,31 +28,51 @@ struct Limits { u64 max_output = u64(1) << 30; u64 max_index = 1 << 20; u64 max_
 enum Codec : u8 { RAW, ZSTD, D1Z, D2Z, CM7, CMX, D1X, D2X, CMXP, CMXF, CMXB, CMXQ, CMXB2, CMXR, ZDICT, NCODEC };
 constexpr size_t GRID = 65536, PART1 = size_t(1) << 20, PART2 = size_t(1) << 24;
 
+// One standard zstd frame from several threads (zstd's own workers; the bytes do not depend on the worker count >= 1).
+inline Bytes zmt(const Bytes& x, int level, unsigned threads) { thread_local struct C { ZSTD_CCtx* c = ZSTD_createCCtx(); ~C() { ZSTD_freeCCtx(c); } } t; ZSTD_CCtx* c = t.c; if (!c) throw Error("zstd: context");
+    ZSTD_CCtx_reset(c, ZSTD_reset_session_and_parameters);  // a reused context: no allocation per file
+    ZSTD_CCtx_setParameter(c, ZSTD_c_compressionLevel, level); ZSTD_CCtx_setParameter(c, ZSTD_c_checksumFlag, 0);
+    // Always at least one worker, so the output is the same for every -j; jobs of at least 1 MiB keep all threads busy on mid-sized files.
+    ZSTD_CCtx_setParameter(c, ZSTD_c_nbWorkers, int(std::max(1u, threads))); ZSTD_CCtx_setParameter(c, ZSTD_c_jobSize, int(std::max<size_t>(size_t(1) << 20, x.size() / 8)));
+    Bytes y(ZSTD_compressBound(x.size())); const size_t n = ZSTD_compress2(c, y.data(), y.size(), x.data(), x.size());
+    if (ZSTD_isError(n)) throw Error("zstd encode"); y.resize(n); return y; }
 inline Bytes zc(const Bytes& x, int level = 19) { Bytes y(ZSTD_compressBound(x.size())); size_t n = ZSTD_compress(y.data(), y.size(), x.data(), x.size(), level); if (ZSTD_isError(n)) throw Error("zstd encode"); y.resize(n); return y; }
 inline Bytes zd(const u8* d, size_t len, u64 cap, const Limits& L, bool exact) {
     ZSTD_FrameHeader h; if (ZSTD_getFrameHeader(&h, d, len) != 0 || h.frameType != ZSTD_frame) throw Error("zstd: frame header");
     if (h.frameContentSize == ZSTD_CONTENTSIZE_UNKNOWN || h.frameContentSize > cap || (exact && h.frameContentSize != cap)) throw Error("zstd: content size");
     if (h.dictID || h.windowSize > std::max<u64>(L.max_window, h.frameContentSize)) throw Error("zstd: window or dictionary");
     size_t f = ZSTD_findFrameCompressedSize(d, len); if (ZSTD_isError(f) || f != len) throw Error("zstd: frame length");
-    Bytes x(size_t(h.frameContentSize)); size_t n = ZSTD_decompress(x.data(), x.size(), d, len); if (ZSTD_isError(n) || n != x.size()) throw Error("zstd: decode"); return x; }
+    thread_local struct D { ZSTD_DCtx* c = ZSTD_createDCtx(); ~D() { ZSTD_freeDCtx(c); } } t; if (!t.c) throw Error("zstd: context");
+    Bytes x(size_t(h.frameContentSize)); size_t n = ZSTD_decompressDCtx(t.c, x.data(), x.size(), d, len); if (ZSTD_isError(n) || n != x.size()) throw Error("zstd: decode"); return x; }
 
 // Codec 8: CMX primed with an installed, immutable text. Payload: u32le CRC-32 of that text, then the coded bytes.
 constexpr size_t PRIOR_MAX = size_t(4) << 20;
 // Codec 14 (since 3.5): zstd-19 with a zstd dictionary given with -m, a file that starts with the zstd dictionary magic.
 // Payload: u32le CRC-32 of the dictionary | one zstd frame made with it (content size stored, dictionary id 0 or its own).
 inline bool is_zdict(const Bytes& D) { return D.size() >= 8 && D[0] == 0x37 && D[1] == 0xA4 && D[2] == 0x30 && D[3] == 0xEC; }
-inline Bytes zdict_encode(const Bytes& D, const Bytes& x) { const u32 id = crc32(D); Bytes y(4 + ZSTD_compressBound(x.size())); for (int k = 0; k < 4; k++) y[size_t(k)] = u8(id >> (8 * k));
-    ZSTD_CCtx* c = ZSTD_createCCtx(); if (!c) throw Error("zstd: context"); const size_t n = ZSTD_compress_usingDict(c, y.data() + 4, y.size() - 4, x.data(), x.size(), D.data(), D.size(), 19); ZSTD_freeCCtx(c);
+inline Bytes zdict_encode(const Bytes& D, const Bytes& x, int level = 19) { const u32 id = crc32(D); Bytes y(4 + ZSTD_compressBound(x.size())); for (int k = 0; k < 4; k++) y[size_t(k)] = u8(id >> (8 * k));
+    ZSTD_CCtx* c = ZSTD_createCCtx(); if (!c) throw Error("zstd: context"); const size_t n = ZSTD_compress_usingDict(c, y.data() + 4, y.size() - 4, x.data(), x.size(), D.data(), D.size(), level); ZSTD_freeCCtx(c);
     if (ZSTD_isError(n)) throw Error("zdict: encode"); y.resize(4 + n); return y; }
+// Turbo with a dictionary: the dictionary is digested once per (dictionary, level) and reused by every part and file.
+struct ZCDict { const Bytes* d = nullptr; int level = 0; ZSTD_CDict* c = nullptr; u32 id = 0; ~ZCDict() { ZSTD_freeCDict(c); } };
+inline ZCDict& zcdict(const Bytes& D, int level) { static std::mutex mu; static ZCDict z; std::lock_guard<std::mutex> g(mu);
+    if (z.c && z.d == &D && z.level == level) return z; ZSTD_freeCDict(z.c); z.c = ZSTD_createCDict(D.data(), D.size(), level); if (!z.c) throw Error("zstd: dictionary");
+    z.d = &D; z.level = level; z.id = crc32(D); return z; }
+inline Bytes zdict_encode_fast(const ZCDict& z, const Bytes& x) { Bytes y(4 + ZSTD_compressBound(x.size())); for (int k = 0; k < 4; k++) y[size_t(k)] = u8(z.id >> (8 * k));
+    thread_local struct C { ZSTD_CCtx* c = ZSTD_createCCtx(); ~C() { ZSTD_freeCCtx(c); } } t; if (!t.c) throw Error("zstd: context");
+    const size_t n = ZSTD_compress_usingCDict(t.c, y.data() + 4, y.size() - 4, x.data(), x.size(), z.c); if (ZSTD_isError(n)) throw Error("zdict: encode"); y.resize(4 + n); return y; }
 inline Bytes zdict_decode(const Bytes* D, const u8* d, size_t len, size_t n, const Limits& L = {}) {
     if (len < 4) throw Error("zdict: short"); const u32 id = u32(d[0]) | u32(d[1]) << 8 | u32(d[2]) << 16 | u32(d[3]) << 24;
-    if (!D || !is_zdict(*D) || crc32(*D) != id) { char b[72]; snprintf(b, sizeof b, "zdict: this file needs dictionary %08x (-m)", id); throw Error(b); }
+    static std::mutex mu; static struct DD { const Bytes* d = nullptr; size_t n = 0; u32 crc = 0; ZSTD_DDict* p = nullptr; ~DD() { ZSTD_freeDDict(p); } } dd;  // digested and summed once per dictionary
+    const ZSTD_DDict* dp = nullptr; u32 dcrc = 0;
+    if (D && is_zdict(*D)) { std::lock_guard<std::mutex> g(mu); if (!dd.p || dd.d != D || dd.n != D->size()) { ZSTD_freeDDict(dd.p); dd.p = ZSTD_createDDict(D->data(), D->size()); dd.d = D; dd.n = D->size(); dd.crc = crc32(*D); if (!dd.p) throw Error("zstd: dictionary"); } dp = dd.p; dcrc = dd.crc; }
+    if (!dp || dcrc != id) { char b[72]; snprintf(b, sizeof b, "zdict: this file needs dictionary %08x (-m)", id); throw Error(b); }
     d += 4; len -= 4; ZSTD_FrameHeader h; if (ZSTD_getFrameHeader(&h, d, len) != 0 || h.frameType != ZSTD_frame) throw Error("zdict: frame header");
     if (h.frameContentSize != n) throw Error("zdict: content size");
     if (h.windowSize > std::max<u64>(L.max_window, n)) throw Error("zdict: window");
     if (h.dictID && h.dictID != ZSTD_getDictID_fromDict(D->data(), D->size())) throw Error("zdict: dictionary id");
     const size_t f = ZSTD_findFrameCompressedSize(d, len); if (ZSTD_isError(f) || f != len) throw Error("zdict: frame length");
-    ZSTD_DCtx* c = ZSTD_createDCtx(); if (!c) throw Error("zstd: context"); Bytes x(n); const size_t m = ZSTD_decompress_usingDict(c, x.data(), x.size(), d, len, D->data(), D->size()); ZSTD_freeDCtx(c);
+    thread_local struct C { ZSTD_DCtx* c = ZSTD_createDCtx(); ~C() { ZSTD_freeDCtx(c); } } t; ZSTD_DCtx* c = t.c; if (!c) throw Error("zstd: context"); Bytes x(n); const size_t m = ZSTD_decompress_usingDDict(c, x.data(), x.size(), d, len, dp);
     if (ZSTD_isError(m) || m != n) throw Error("zdict: decode"); return x; }
 inline std::unique_ptr<Model> prior_model(const Bytes& t, size_t n, int bits, u32 fl);  // below, with the state cache
 inline Bytes prior_encode(const Bytes& t, const Bytes& x) { auto m = prior_model(t, x.size(), Model::pick_bits(t.size() + x.size()), 0);
@@ -280,7 +300,7 @@ inline Bytes unpack(const u8* p, size_t n, const Limits& L) { Parsed f = parse(p
     else { std::vector<Bytes> o(f.rows.size()); parallel(o.size(), L.threads, [&](size_t i) { o[i] = unpack_part(f, i, L); }); x.reserve(size_t(f.raw)); for (auto& b : o) x.insert(x.end(), b.begin(), b.end()); }
     if (x.size() != f.raw || crc32(x) != f.crc) throw Error("file: length or crc"); return x; }
 
-struct Options { int rev = 2; bool archive = true; bool full = false; bool exact = false; bool mid = false; unsigned threads = 4; const Bytes* prior = nullptr; size_t part = PART1; bool dedup = true; const Store* store = nullptr; const Bytes* zdict = nullptr; };
+struct Options { int rev = 2; bool archive = true; bool full = false; bool exact = false; bool mid = false; unsigned threads = 4; const Bytes* prior = nullptr; size_t part = PART1; bool dedup = true; const Store* store = nullptr; const Bytes* zdict = nullptr; int turbo = 0; };  // turbo: zstd level of the production profile (0 = off)
 struct Report { int kind = 0; size_t parts = 0; std::string codecs; size_t tried = 0; };
 struct Cand { Codec c; Bytes y; };
 // Selector: zstd-1 probes on the plain and delta streams decide which CMX candidates are worth running.
@@ -304,7 +324,7 @@ inline Cand best_part(const Bytes& x, const Options& o, std::atomic<size_t>& tri
 
 inline Bytes pack(const Bytes& x, const Options& o = {}, Report* rep = nullptr) {
     Report r; Bytes none, best = header(o.rev, 0, x, none); best.insert(best.end(), x.begin(), x.end()); if (x.empty()) { if (rep) *rep = r; return best; }
-    { Bytes h = header(o.rev, 1, x, none), z = zc(x); h.insert(h.end(), z.begin(), z.end()); if (h.size() < best.size()) { best = h; r.kind = 1; } }
+    if (!o.turbo) { Bytes h = header(o.rev, 1, x, none), z = zc(x); h.insert(h.end(), z.begin(), z.end()); if (h.size() < best.size()) { best = h; r.kind = 1; } }
     if (o.rev == 2 && o.archive && o.dedup && x.size() > o.part) {
         Dedup d = dedup_scan(x, o.part);
         if (d.covered * 100 >= x.size() * 3) { Options q = o; q.dedup = false; Report rr; Bytes R = pack(d.refs, q), T = pack(d.lit, q, &rr);
@@ -316,6 +336,11 @@ inline Bytes pack(const Bytes& x, const Options& o = {}, Report* rep = nullptr) 
     auto emit = [&](const Plan& seg, std::vector<Cand>& c) { // write an indexed file for a finished plan
         Bytes idx, pay; std::string names; for (size_t i = 0; i < c.size(); i++) { put(idx, seg[i].first, 8); put(idx, pay.size(), 8); put(idx, crc32(&x[seg[i].first], seg[i].second - seg[i].first), 4); idx.push_back(c[i].c); put(idx, 0, 3); pay.insert(pay.end(), c[i].y.begin(), c[i].y.end()); names += char(c[i].c < 10 ? '0' + c[i].c : 'A' + c[i].c - 10); }  // one character per part: 0-9, then A = codec 10, B = codec 11
         Bytes h = header(o.rev, 2, x, idx); h.insert(h.end(), idx.begin(), idx.end()); h.insert(h.end(), pay.begin(), pay.end()); if (h.size() < best.size()) { best = std::move(h); r.kind = 2; r.parts = c.size(); r.codecs = names; r.tried = 0; } };
+    if (o.turbo) {  // production profile: one pass, no search. Without a dictionary one zstd frame (kind 1); with one, 1 MiB parts coded with it in parallel
+        if (!o.zdict) { Bytes h = header(o.rev, 1, x, none), z = zmt(x, o.turbo, o.threads); h.insert(h.end(), z.begin(), z.end()); if (h.size() < best.size()) { best = std::move(h); r.kind = 1; } }
+        else { Plan pl; for (size_t a = 0; a < N; a += PART1) pl.push_back({a, std::min(N, a + PART1)}); std::vector<Cand> c(pl.size());
+            const ZCDict& zd = zcdict(*o.zdict, o.turbo); parallel(pl.size(), o.threads, [&](size_t i) { Bytes v = slice(pl[i].first, pl[i].second); Bytes y = zdict_encode_fast(zd, v); c[i] = y.size() < v.size() ? Cand{ZDICT, std::move(y)} : Cand{RAW, std::move(v)}; }); emit(pl, c); }
+        if (rep) *rep = r; return best; }
     // Section 4.1 dynamic program over 64 KiB boundaries. exact: real zstd-19 payloads; otherwise a zstd-3 proxy ranks the cuts.
     Plan cuts; std::vector<Cand> cut_enc;
     if (K <= 256 || o.exact) {
