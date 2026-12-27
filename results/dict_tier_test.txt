@@ -1,0 +1,12 @@
+corpus/test/md 139 dosya 3067214 bayt
+  zstd19+B2     958054     358.7 MB/s
+  zstd19       1005970     402.5 MB/s
+  brotli11      906887     215.0 MB/s
+  xz9e          997336      42.9 MB/s
+  ppmd6         847574       6.3 MB/s
+corpus/test/docs 170 dosya 1584096 bayt
+  zstd19+B2     525614     286.2 MB/s
+  zstd19        586931     339.2 MB/s
+  brotli11      556563     172.0 MB/s
+  xz9e          599128      34.0 MB/s
+  ppmd6         487108       5.2 MB/s
