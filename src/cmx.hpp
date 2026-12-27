@@ -188,6 +188,7 @@ template <bool FAST> struct ModelT {
 
 #ifdef EFEX_EXT
     std::vector<i16> ext; size_t ext_off = 0;
+    static inline int FLR = 24; i32 fw[64 * 3]; u32 fsel = 0; int fin[3] = {0, 0, 0}, fpx = 0; bool fw_init = false;  // research: final mixer of CMX and the external expert
 #endif
     u32 rec = 0; // record length chosen by the encoder, 0 = text/fields
     u32 mdv = 0;  // payload flag bit 11: Markdown line context instead of the sparse one (0 = EFEX 3.1 streams)
@@ -365,10 +366,20 @@ template <bool FAST> struct ModelT {
         if (sse3) { int r3; apm(a3, (std::min(u32(mlen), 15u) * 3 + u32(mbit + 1)) * 256 + c0, r3); p = (p0 * 2 + r1 * 3 + r2 * 3 + r3 * 2 + 5) / 10; }
         pr = std::clamp(p, 24, 65536 - 24);
         if (mlen >= 32 || px > 2300 || px < -2300) pr = std::clamp(p, 2, 65534);
+#ifdef EFEX_EXT
+        if (!fw_init) { for (int i = 0; i < 64; i++) { fw[i * 3] = 22000; fw[i * 3 + 1] = 46000; fw[i * 3 + 2] = 0; } fw_init = true; }
+        { int e = fin[1] = in[NC * 2 + 2]; fin[0] = stretch(u32(pr)); fin[2] = 256; int a = e < 0 ? -e : e;
+          fsel = u32(bc) * 8 + u32(std::min(a / 192, 7)); const i32* W = &fw[fsel * 3];
+          fpx = std::clamp(int((i64(fin[0]) * W[0] + i64(fin[1]) * W[1] + i64(fin[2]) * W[2]) >> 16), -ZMAX, ZMAX);
+          pr = std::clamp(squash(fpx), 2, 65534); }
+#endif
     }
     void update(int y) {
         const u32 node = bc < 4 ? c0 - 1 : (c0 & ((1u << (bc - 4)) - 1)) + (1u << (bc - 4)) - 1;
         const int tgt = y ? 65535 : 0; nbits++;
+#ifdef EFEX_EXT
+        { i32* W = &fw[fsel * 3]; i64 e = i64(tgt - squash(fpx)) * FLR; for (int k = 0; k < 3; k++) W[k] = std::clamp<i32>(W[k] + i32((e * fin[k]) >> 20), -262144, 262144); }
+#endif
         int lr = T_(3, 60) + int(u32(T_(4, 400)) * 4096u / (4096u + std::min(nbits, 1u << 28)));
         for (int m = 0; m < NS; m++) {
             i32* W = &w[m][size_t(sel[m]) * NW]; i32 e = ((tgt - o1[m]) * lr) >> 6;

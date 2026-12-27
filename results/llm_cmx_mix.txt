@@ -1,0 +1,12 @@
+Dil modeli (Qwen2.5-0.5B) + CMX karisimi; modelin gormedigi iki belge (REPORT.md ve EFEX31_EK.md'nin ilk 12.000 karakteri).
+CMX: kurulu Turkce model metniyle (tr_genel) isitilmis. Bayt sayilari; LM yolunda token sinir bayraklari (392 / 506 bayt) dahil.
+
+Yontem                                   report_tr  ek_tr   toplam
+CMX yalniz (extlab, gercek kodlama)           4088   4308     8396
+LM yalniz (ideal, -log2 p)                    2713   3284     5997
+Dogrusal karisim (ideal, bayt basina w)       2700   3265     5965
+CMX girdisine LM uzmani (gercek kodlama)      3095   3674     6769   (2703+392, 3168+506)
+Son karistirici CMX+LM (gercek, FLR=48)       2650   3243     5893   (2258+392, 2737+506)
+
+Son karistirici: LM'den -%1,7, CMX'ten -%30. FLR (6/12/24/48: 5030/5013/5000/4995 bayt bayrak haric) ayni iki belgede secildi.
+Kodlama ve cozme ayni surecte; kayan noktali LM olasiliklari makineler arasi bit bit ayni degil (urun icin cozulmedi).
