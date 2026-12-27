@@ -195,7 +195,7 @@ inline Bytes pack(const Bytes& x, const Options& o = {}, Report* rep = nullptr) 
     std::atomic<size_t> tried{0}; using Plan = std::vector<std::pair<size_t, size_t>>; const size_t N = x.size(), K = (N + GRID - 1) / GRID;
     auto slice = [&](size_t a, size_t b) { return Bytes(x.begin() + a, x.begin() + b); };
     auto emit = [&](const Plan& seg, std::vector<Cand>& c) { // write an indexed file for a finished plan
-        Bytes idx, pay; std::string names; for (size_t i = 0; i < c.size(); i++) { put(idx, seg[i].first, 8); put(idx, pay.size(), 8); put(idx, crc32(&x[seg[i].first], seg[i].second - seg[i].first), 4); idx.push_back(c[i].c); put(idx, 0, 3); pay.insert(pay.end(), c[i].y.begin(), c[i].y.end()); names += char('0' + c[i].c); }
+        Bytes idx, pay; std::string names; for (size_t i = 0; i < c.size(); i++) { put(idx, seg[i].first, 8); put(idx, pay.size(), 8); put(idx, crc32(&x[seg[i].first], seg[i].second - seg[i].first), 4); idx.push_back(c[i].c); put(idx, 0, 3); pay.insert(pay.end(), c[i].y.begin(), c[i].y.end()); names += char(c[i].c < 10 ? '0' + c[i].c : 'A' + c[i].c - 10); }  // one character per part: 0-9, then A = codec 10, B = codec 11
         Bytes h = header(o.rev, 2, x, idx); h.insert(h.end(), idx.begin(), idx.end()); h.insert(h.end(), pay.begin(), pay.end()); if (h.size() < best.size()) { best = std::move(h); r.kind = 2; r.parts = c.size(); r.codecs = names; r.tried = 0; } };
     // Section 4.1 dynamic program over 64 KiB boundaries. exact: real zstd-19 payloads; otherwise a zstd-3 proxy ranks the cuts.
     Plan cuts; std::vector<Cand> cut_enc;
