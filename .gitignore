@@ -12,3 +12,4 @@ v3.0/
 *.efx
 *.efextmp
 __pycache__/
+research/hmodel.hpp
