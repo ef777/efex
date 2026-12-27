@@ -99,6 +99,9 @@ Ayar kararları `corpus/dev` üzerinde verildi; sonuçlar ayrılmış `corpus/te
 | Gömülü önbilgi B2: 256 KiB sentetik (`synth_prior.py 256 _ 20000 0.35`), kodek 12, sabit 2^19 tablo | dev taraması (6 ayar, 40+40 dev belgesi ve 26 Markdown): B1'e göre belge −%4,1, Markdown −%1,0. Ayrılmış veride bir kez: belge 421.053 → 402.926 (primebench). Ürün düzeyinde 139 Markdown 764.725 → 759.393 (−%0,70), 170 belge 429.255 → 411.517 (−%4,13); dosya bazında en iyi 138/139 ve 169/170. Gerçek metin önbilgi (mix_256k) belgede −%12,5 ama Markdown'da +%6,5 ve gömülemez (lisans) |
 | Mesaj kipinde B2 (`mc` varsayılanı) | ayrılmış 3000 mesaj: sabit 54.086 → 50.427, `-k 50` 37.363 → 36.519; alan dışı 679 mesaj: sabit 25.602 → 24.391, `-k 50` 21.465 → 20.633. B1 ile yapılmış `.efm` dosyaları açılıyor; eski sürüm yeni dosyayı "başka model" diye reddediyor |
 | 512 KiB sentetik önbilgi | dev: belge 203.094 → 200.519 (−%1,3), Markdown değişmedi. Binary +95 KB ve iki kat eğitim süresi için şimdilik benimsenmedi |
+| Büyük sayfa ayırıcısı (`HugeAlloc`, Linux THP) ve önbellekte CRC-32 yerine 64 bit hızlı özet | küçük dosya açma 150 → 80 ms (model kurma 25 → 10 ms, önbellek yükleme 55 → 15 ms, kopya 23 → 10 ms); 1 MB metin yaklaşık %10 hızlı. İlk sürümde ayırıcı küçük tablolarda 64 bayt hizalamayı bozuyordu ve `-O3` selftest'i çöktü; hizalı `operator new` ile düzeltildi |
+| Trigram üreteçli önbilgi (6 kelimelik alıntı süzgeçli) | dev: belge 203.094 → 201.737–203.902, Markdown kötü. Benimsenmedi |
+| Önbilginin sonuna sık kelime listesi | dev: belge −%1,6, Markdown +%0,9. Benimsenmedi |
 | İ'yi kelime başında `0x04` + i yapmak | belgelerde −%0,01. Benimsenmedi |
 | Karıştırıcıda satır başına öğrenme hızı | en iyisi −%0,15. Benimsenmedi |
 | Uzun tekrar ayıklama (kind 3), yalnız metin parçalarında | 8 MB Markdown (eğitim kümesinden): bkz. README. Ayrılmış Silesia birleşiminde devreye girmiyor, ayrılmış 5 MB Markdown'da tekrar az |

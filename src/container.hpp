@@ -47,7 +47,7 @@ inline Bytes prior_decode(const Bytes* t, const u8* d, size_t len, size_t n) { i
 // u8 flags (bit 0: Markdown line context; bit 3: third SSE stage; bit 4: capital transform of the part and of the model text;
 // bits 3 and 4 written since 3.3) | range coded bytes. The table size must follow the rule, so every stream has one spelling.
 inline int prior_bits(size_t t, size_t n) { return Model::pick_bits(2 * (t + n), Model::WIDE); }
-inline Bytes prior_encode2(const Bytes& t, const u8* d, size_t n, u32 cap) { const int bits = prior_bits(t.size(), n); const u32 fl = looks_text(d, n) | 8u | cap;
+inline Bytes prior_encode2(const Bytes& t, const u8* d, size_t n, u32 cap) { const int bits = prior_bits(t.size(), n); const u32 fl = u32(looks_text(d, n)) | 8u | cap;
     Bytes o; for (int k = 0; k < 4; k++) o.push_back(u8(crc32(t) >> (8 * k))); o.push_back(u8(bits)); o.push_back(u8(fl)); Bytes y;
     if (cap) { const Bytes tc = cap_forward(t.data(), t.size()), xc = cap_forward(d, n); auto m = prior_model(tc, 2 * n, bits, fl); y = encode_with(*m, xc.data(), xc.size()); }
     else { auto m = prior_model(t, n, bits, fl); y = encode_with(*m, d, n); }
@@ -79,17 +79,28 @@ inline std::string cache_dir() { std::string d; auto env = [](const char* k) { c
     std::error_code ec; std::filesystem::create_directories(d, ec); return d; }
 inline std::string b1_cache_path(int bits, u32 flags, const char* tag = "b1", u32 crc = B1_CRC) { const std::string d = cache_dir(); if (d.empty()) return {};
     char b[96]; snprintf(b, sizeof b, "/%s-%08x-%d-%u-s%zu.state", tag, crc, bits, flags, sizeof(Model)); return d + b; }
-// State file: "EFXS" | crc32 of the rest | key bytes | state. A wrong key, length, checksum or shape refuses the file.
+// State file (since 3.3): "EFXH" | 64-bit check of the rest (state_hash) | key bytes | state. A wrong key, length, check or
+// shape refuses the file; files of 3.2 ("EFXS", CRC-32) are refused too and rebuilt. The check guards against damage only:
+// the cache is the user's own, and a state is checked for shape (Model::sane) before use.
+inline u64 state_hash(const u8* p, size_t n) {  // four xxh64-style lanes, about 10 GB/s; not a cryptographic hash
+    constexpr u64 P1 = 0x9E3779B185EBCA87ull, P2 = 0xC2B2AE3D27D4EB4Full; u64 a[4] = {P1 + P2, P2, 0, 0 - P1}; size_t i = 0;
+    auto rl = [](u64 x, int k) { return x << k | x >> (64 - k); };
+    for (; i + 32 <= n; i += 32) for (int k = 0; k < 4; k++) { u64 w; memcpy(&w, p + i + 8 * size_t(k), 8); a[k] = rl(a[k] + w * P2, 31) * P1; }
+    u64 h = rl(a[0], 1) + rl(a[1], 7) + rl(a[2], 12) + rl(a[3], 18) + u64(n);
+    for (; i < n; i++) h = rl(h ^ (u64(p[i]) * P1), 11) * P2;
+    h ^= h >> 33; h *= P2; h ^= h >> 29; h *= P1; return h ^ (h >> 32); }
 inline bool state_file_load(Model& m, const std::string& p, const Bytes& key = {}) { if (p.empty()) return false;
-    std::error_code ec; const auto sz = std::filesystem::file_size(p, ec); if (ec || sz < 8 || sz > (u64(256) << 20)) return false;
-    FILE* f = fopen(p.c_str(), "rb"); if (!f) return false; std::vector<u8> d(static_cast<size_t>(sz)); const bool rd = fread(d.data(), 1, d.size(), f) == d.size(); fclose(f);
-    if (!rd || d.size() < 8 + key.size() || memcmp(d.data(), "EFXS", 4) || (u32(d[4]) | u32(d[5]) << 8 | u32(d[6]) << 16 | u32(d[7]) << 24) != crc32(d.data() + 8, d.size() - 8)) return false;
-    if (!key.empty() && memcmp(d.data() + 8, key.data(), key.size())) return false;
-    return state_load(m, d.data() + 8 + key.size(), d.size() - 8 - key.size()); }  // false: m may be partly overwritten, the caller rebuilds it
+    std::error_code ec; const auto sz = std::filesystem::file_size(p, ec); if (ec || sz < 12 + key.size() || sz > (u64(256) << 20)) return false;
+    const size_t n = static_cast<size_t>(sz); HugeAlloc<u8> al; std::unique_ptr<u8, std::function<void(u8*)>> d(al.allocate(n), [n](u8* q) { HugeAlloc<u8>().deallocate(q, n); });
+    FILE* f = fopen(p.c_str(), "rb"); if (!f) return false; const bool rd = fread(d.get(), 1, n, f) == n; fclose(f);
+    u64 hv = 0; for (int k = 7; k >= 0; k--) hv = hv << 8 | d.get()[4 + k];
+    if (!rd || memcmp(d.get(), "EFXH", 4) || hv != state_hash(d.get() + 12, n - 12)) return false;
+    if (!key.empty() && memcmp(d.get() + 12, key.data(), key.size())) return false;
+    return state_load(m, d.get() + 12 + key.size(), n - 12 - key.size()); }  // false: m may be partly overwritten, the caller rebuilds it
 inline bool b1_cache_load(Model& m, int bits, u32 flags, const char* tag = "b1", u32 crc = B1_CRC) { if (state_file_load(m, b1_cache_path(bits, flags, tag, crc))) return true;
     m = Model(m.hist.size() - 8, bits, 0, flags); return false; }
 inline void state_file_save(Model& m, const std::string& p, const Bytes& key = {}) { if (p.empty()) return; std::vector<u8> s = key; std::vector<u8> st = state_save(m); s.insert(s.end(), st.begin(), st.end());
-    const u32 sc = crc32(s.data(), s.size()); Bytes h{'E', 'F', 'X', 'S', u8(sc), u8(sc >> 8), u8(sc >> 16), u8(sc >> 24)}; const std::string t = p + "." + std::to_string(std::random_device{}()) + ".tmp";
+    Bytes h{'E', 'F', 'X', 'H'}; const u64 hv = state_hash(s.data(), s.size()); for (int k = 0; k < 8; k++) h.push_back(u8(hv >> (8 * k))); const std::string t = p + "." + std::to_string(std::random_device{}()) + ".tmp";
     FILE* f = fopen(t.c_str(), "wb"); if (!f) return; bool ok = fwrite(h.data(), 1, h.size(), f) == h.size() && fwrite(s.data(), 1, s.size(), f) == s.size(); ok = fclose(f) == 0 && ok;
     std::error_code ec; if (ok) std::filesystem::rename(t, p, ec); if (!ok || ec) std::filesystem::remove(t, ec); }
 inline void b1_cache_save(Model& m, int bits, u32 flags, const char* tag = "b1", u32 crc = B1_CRC) { state_file_save(m, b1_cache_path(bits, flags, tag, crc)); }
