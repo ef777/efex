@@ -44,14 +44,21 @@ inline Bytes prior_decode(const Bytes* t, const u8* d, size_t len, size_t n) { i
     if (!t || crc32(*t) != id) { char b[64]; snprintf(b, sizeof b, "prior: this file needs model %08x (-m)", id); throw Error(b); }
     auto m = prior_model(*t, n, Model::pick_bits(t->size() + n), 0); return decode_with(*m, d + 4, len - 4, n); }
 // Codec 11: as codec 8 with the dense table and the Markdown line context on text. Payload: u32le model crc | u8 table bits |
-// u8 flags (bit 0: Markdown line context; bit 3: third SSE stage, written since 3.3) | range coded bytes. The table size must follow the rule, so every stream has one spelling.
+// u8 flags (bit 0: Markdown line context; bit 3: third SSE stage; bit 4: capital transform of the part and of the model text;
+// bits 3 and 4 written since 3.3) | range coded bytes. The table size must follow the rule, so every stream has one spelling.
 inline int prior_bits(size_t t, size_t n) { return Model::pick_bits(2 * (t + n), Model::WIDE); }
-inline Bytes prior_encode2(const Bytes& t, const Bytes& x) { const int bits = prior_bits(t.size(), x.size()); const u32 fl = looks_text(x.data(), x.size()) | 8u;
-    auto m = prior_model(t, x.size(), bits, fl);
-    Bytes o; for (int k = 0; k < 4; k++) o.push_back(u8(crc32(t) >> (8 * k))); o.push_back(u8(bits)); o.push_back(u8(fl)); Bytes y = encode_with(*m, x.data(), x.size()); o.insert(o.end(), y.begin(), y.end()); return o; }
+inline Bytes prior_encode2(const Bytes& t, const u8* d, size_t n, u32 cap) { const int bits = prior_bits(t.size(), n); const u32 fl = looks_text(d, n) | 8u | cap;
+    Bytes o; for (int k = 0; k < 4; k++) o.push_back(u8(crc32(t) >> (8 * k))); o.push_back(u8(bits)); o.push_back(u8(fl)); Bytes y;
+    if (cap) { const Bytes tc = cap_forward(t.data(), t.size()), xc = cap_forward(d, n); auto m = prior_model(tc, 2 * n, bits, fl); y = encode_with(*m, xc.data(), xc.size()); }
+    else { auto m = prior_model(t, n, bits, fl); y = encode_with(*m, d, n); }
+    o.insert(o.end(), y.begin(), y.end()); return o; }
+inline Bytes prior_encode2(const Bytes& t, const Bytes& x) { Bytes p = prior_encode2(t, x.data(), x.size(), 0);
+    const u32 c = pick_cap(x, looks_text(x.data(), x.size()), [&](size_t o, size_t k, u32 fl) { return prior_encode2(t, x.data() + o, k, fl).size(); });
+    if (c) { Bytes q = prior_encode2(t, x.data(), x.size(), 16); if (q.size() < p.size()) p = std::move(q); } return p; }
 inline Bytes prior_decode2(const Bytes* t, const u8* d, size_t len, size_t n) { if (len < 6) throw Error("prior: short"); const u32 id = u32(d[0]) | u32(d[1]) << 8 | u32(d[2]) << 16 | u32(d[3]) << 24;
     if (!t || crc32(*t) != id) { char b[64]; snprintf(b, sizeof b, "prior: this file needs model %08x (-m)", id); throw Error(b); }
-    if (d[4] != prior_bits(t->size(), n) || (d[5] & ~9u)) throw Error("prior: table or flags");
+    if (d[4] != prior_bits(t->size(), n) || (d[5] & ~25u) || (d[5] & 16 && !(d[5] & 8))) throw Error("prior: table or flags");
+    if (d[5] & 16) { const Bytes tc = cap_forward(t->data(), t->size()); auto m = prior_model(tc, 2 * n, d[4], d[5]); return decode_cap(*m, d + 6, len - 6, n); }
     auto m = prior_model(*t, n, d[4], d[5]); return decode_with(*m, d + 6, len - 6, n); }
 // Codec 10: CMX started from a model trained on the built-in prior B1. Payload as codec 5 (u16le record | flags << 11).
 // One trained model per table size and process; every part starts from a copy of it.
@@ -95,14 +102,23 @@ inline std::unique_ptr<Model> prior_model(const Bytes& t, size_t n, int bits, u3
 // larger than the 3.2 rule. The model itself sees only bit 11.
 constexpr int B1_WIDE = 19;
 inline u32 b1_table_flag(size_t n) { return Model::pick_bits(builtin_b1().size() + n) < B1_WIDE ? 2u : 0u; }
-inline std::unique_ptr<Model> b1_model(size_t n, u32 rec, u32 flags) { const Bytes& t = builtin_b1(); const int bits = flags & 2 ? B1_WIDE : Model::pick_bits(t.size() + n); flags &= 9;
+// Flag 16: the part is capital-transformed, and the base is trained on the transformed prior (its own cache file).
+inline const Bytes& builtin_b1_cap() { static const Bytes t = cap_forward(builtin_b1().data(), builtin_b1().size()); return t; }
+inline std::unique_ptr<Model> b1_model(size_t n, u32 rec, u32 flags) { const int bits = flags & 2 ? B1_WIDE : Model::pick_bits(builtin_b1().size() + n); flags &= 25;
+    const Bytes& t = flags & 16 ? builtin_b1_cap() : builtin_b1();
     static std::mutex mu; static std::map<std::pair<int, u32>, std::unique_ptr<Model>> base; std::lock_guard g(mu); auto& b = base[{bits, flags}];
-    if (!b) { b = std::make_unique<Model>(t.size() + BMAX + 8, bits, 0, flags); if (!b1_cache_load(*b, bits, flags)) { model_train(*b, t.data(), t.size()); b1_cache_save(*b, bits, flags); } }
+    if (!b) { b = std::make_unique<Model>(t.size() + (flags & 16 ? 2 : 1) * BMAX + 8, bits, 0, flags); if (!b1_cache_load(*b, bits, flags)) { model_train(*b, t.data(), t.size()); b1_cache_save(*b, bits, flags); } }
     auto m = std::make_unique<Model>(*b); m->rec = rec; m->predict(); return m; }
-inline Bytes b1_encode_r(const Bytes& x, u32 rec) { const u32 fl = 9 | b1_table_flag(x.size()); auto m = b1_model(x.size(), rec, fl); const u32 f = rec | fl << 11; Bytes y{u8(f), u8(f >> 8)}, b = encode_with(*m, x.data(), x.size()); y.insert(y.end(), b.begin(), b.end()); return y; }
-inline Bytes b1_encode(const Bytes& x) { const u32 r = find_record(x.data(), x.size()); Bytes p = b1_encode_r(x, 0); if (!r) return p; Bytes q = b1_encode_r(x, r); return q.size() < p.size() ? q : p; }
+inline Bytes b1_encode_r(const u8* d, size_t n, u32 rec, u32 cap = 0) { const u32 fl = 9 | b1_table_flag(n) | cap; auto m = b1_model(n, rec, fl); const u32 f = rec | fl << 11; Bytes y{u8(f), u8(f >> 8)}, b;
+    if (cap) { const Bytes t = cap_forward(d, n); b = encode_with(*m, t.data(), t.size()); } else b = encode_with(*m, d, n); y.insert(y.end(), b.begin(), b.end()); return y; }
+inline Bytes b1_encode_r(const Bytes& x, u32 rec) { return b1_encode_r(x.data(), x.size(), rec); }
+inline Bytes b1_encode(const Bytes& x) { const u32 r = find_record(x.data(), x.size()); Bytes p = b1_encode_r(x, 0);
+    if (r) { Bytes q = b1_encode_r(x, r); if (q.size() < p.size()) p = std::move(q); }
+    const u32 c = pick_cap(x, looks_text(x.data(), x.size()), [&](size_t o, size_t k, u32 fl) { return b1_encode_r(x.data() + o, k, 0, fl).size(); });
+    if (c) { Bytes q = b1_encode_r(x.data(), x.size(), 0, 16); if (q.size() < p.size()) p = std::move(q); } return p; }
 inline Bytes b1_decode(const u8* d, size_t len, size_t n) { if (len < 2 || n > BMAX) throw Error("cmxb: size"); const u32 f = u32(d[0] | d[1] << 8), r = f & 2047;
-    if (r == 1 || r > 1024) throw Error("cmxb: record length"); const u32 fl = f >> 11; if ((fl & ~8u) != 1 && !((fl & ~8u) == 3 && b1_table_flag(n))) throw Error("cmxb: flags"); auto m = b1_model(n, r, fl); return decode_with(*m, d + 2, len - 2, n); }
+    if (r == 1 || r > 1024) throw Error("cmxb: record length"); const u32 fl = f >> 11, g = fl & ~24u; if ((g != 1 && !(g == 3 && b1_table_flag(n))) || (fl & 16 && (r || !(fl & 8)))) throw Error("cmxb: flags");
+    auto m = b1_model(n, r, fl); return fl & 16 ? decode_cap(*m, d + 2, len - 2, n) : decode_with(*m, d + 2, len - 2, n); }
 inline Bytes encode_part(Codec c, const Bytes& x) { switch (c) {
     case RAW: return x; case ZSTD: return zc(x); case D1Z: return zc(num_forward(x, 1)); case D2Z: return zc(num_forward(x, 2));
     case CM7: return cm7<true>(x.data(), x.size(), x.size()); case CMX: return cmx_encode(x); case CMXF: return cmx_encode<ModelFast>(x); case CMXB: return b1_encode(x);

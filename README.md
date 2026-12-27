@@ -12,8 +12,8 @@ Bütün dosyalar ayar sırasında hiç kullanılmamış, ayrılmış test kümes
 
 | Küme | zstd‑19 | Brotli‑11 | xz‑9e | PPMd o6 | zpaq ‑m5 | kanzi ‑l9 | **EFEX** | En iyi rakibe göre |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| 139 ayrı Markdown dosyası, 3,07 MB | 1.005.970 | 906.887 | 997.336 | 847.574 | 964.710 | 881.108 | **767.184** | −%9,5 |
-| 170 Türkçe belge, 1,58 MB | 586.931 | 556.563 | 599.128 | 487.108 | — | — | **430.562** | −%11,6 |
+| 139 ayrı Markdown dosyası, 3,07 MB | 1.005.970 | 906.887 | 997.336 | 847.574 | 964.710 | 881.108 | **764.725** | −%9,8 |
+| 170 Türkçe belge, 1,58 MB | 586.931 | 556.563 | 599.128 | 487.108 | — | — | **429.255** | −%11,9 |
 | 5 birleşik Markdown deposu, 5,05 MB | 1.122.188 | 1.069.691 | 1.091.692 | 1.025.989 | 870.683 | 900.237 | **838.441** | −%3,7 |
 | 14 dosya: log, CSV, Silesia, Türkçe Vikipedi; 12,3 MB | 2.980.901 | 2.759.113 | 2.722.856 | 2.516.183 | 2.167.612 | 2.181.879 | **2.104.236** | −%2,9 |
 
@@ -37,7 +37,8 @@ Kurulu bir Türkçe modelle (`-m`), kısa belge ve mesajlarda kazanç büyüyor.
 
 ## Neler var?
 
-- **CMX:** 11 bağlamlı karıştırıcı. Bağlamlar: kelime (Türkçe `İ/ı` katlamalı), üst satırdaki alan, sütun, eşleşme modeli ve ikili kayıt uzunluğu. Ardından iki katmanlı karıştırma ve SSE.
+- **CMX:** 11 bağlamlı karıştırıcı. Bağlamlar: kelime (Türkçe `İ/ı` katlamalı), üst satırdaki alan, sütun, eşleşme modeli ve ikili kayıt uzunluğu. Ardından iki katmanlı karıştırma ve üç SSE aşaması; üçüncüsü eşleşme uzunluğu ve beklenen bitle anahtarlanır.
+- **Büyük harf dönüşümü (3.3):** metin parçalarında kelime başındaki büyük harf `0x01` + küçük harf, büyük harf dizisi `0x02` + küçük harfler olur (ASCII, Latin-1, Ğ, Ş; İ/ı dile bağlı olduğu için dokunulmaz). Böylece "Ev" ile "ev" aynı bağlamları paylaşır. Dönüşüm tam tersinirdir; çözücü uzunluğu ayrıca okumadan, çıktı özgün boya ulaşınca durur. Kodlayıcı her metin parçasını iki yolla dener (64 KiB üstünde üç örnekle) ve küçük olanı seçer; ayrılmış veride −%0,3.
 - **Planlayıcı:** dosyayı 64 KiB sınırlarında parçalar. Her parça için ham, zstd, D1/D2 sayı dönüşümü ve CMX arasından en küçüğünü seçer. Sonuç asla `zstd + 32 bayt`tan büyük olmaz.
 - **Kurulu model (kodek 11; eski dosyalarda 8):** Türkçe metinle önceden eğitilmiş CMX. Dosya, modelin CRC'sini taşır. Model eksikse açmayı reddeder. Kodek 11 yoğun tabloyu ve metinde Markdown satır bağlamını kullanır; ayrılmış belgelerde kodek 8'e göre −%0,8.
 - **Mesaj kipi (`efex mc` / `efex mx`):** her satır bir mesajdır. Model dosyası verilmezse gömülü metin kullanılır.
@@ -130,8 +131,8 @@ Every file comes from a held-out test set that was never used for tuning. Reposi
 
 | Set | zstd‑19 | Brotli‑11 | xz‑9e | PPMd o6 | zpaq ‑m5 | kanzi ‑l9 | **EFEX** | vs. best rival |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| 139 separate Markdown files, 3.07 MB | 1,005,970 | 906,887 | 997,336 | 847,574 | 964,710 | 881,108 | **767,184** | −9.5% |
-| 170 Turkish documents, 1.58 MB | 586,931 | 556,563 | 599,128 | 487,108 | — | — | **430,562** | −11.6% |
+| 139 separate Markdown files, 3.07 MB | 1,005,970 | 906,887 | 997,336 | 847,574 | 964,710 | 881,108 | **764,725** | −9.8% |
+| 170 Turkish documents, 1.58 MB | 586,931 | 556,563 | 599,128 | 487,108 | — | — | **429,255** | −11.9% |
 | 5 concatenated Markdown repositories, 5.05 MB | 1,122,188 | 1,069,691 | 1,091,692 | 1,025,989 | 870,683 | 900,237 | **838,441** | −3.7% |
 | 14 files: logs, CSV, Silesia, Turkish Wikipedia; 12.3 MB | 2,980,901 | 2,759,113 | 2,722,856 | 2,516,183 | 2,167,612 | 2,181,879 | **2,104,236** | −2.9% |
 
@@ -155,7 +156,8 @@ With an installed Turkish model (`-m`), the gain grows on short documents and me
 
 ## What is inside
 
-- **CMX:** a mixer with 11 contexts. They cover words (with Turkish `İ/ı` folding), the field one line above, the column, a match model and binary record length. Two mixing layers and SSE follow.
+- **CMX:** a mixer with 11 contexts. They cover words (with Turkish `İ/ı` folding), the field one line above, the column, a match model and binary record length. Two mixing layers and three SSE stages follow; the third is keyed by match length and the expected bit.
+- **Capital transform (3.3):** in text parts a capital at the start of a word becomes `0x01` + its lower case, and a run of capitals becomes `0x02` + the lower-case run (ASCII, Latin-1, Ğ, Ş; İ/ı are left alone since their pairs depend on the language). "Ev" and "ev" then share contexts. The transform is exactly reversible; the decoder needs no length field and stops when the output reaches the original size. The encoder tries each text part both ways (above 64 KiB on three samples) and keeps the smaller: −0.3% on held-out data.
 - **Planner:** cuts the file at 64 KiB boundaries and picks the smallest of raw, zstd, D1/D2 numeric delta and CMX for each part. The output is never larger than `zstd + 32 bytes`.
 - **Installed model (codec 11; 8 in older files):** CMX pre-trained on Turkish text. The file carries the model's CRC and is refused if the model is missing. Codec 11 uses the dense table and, on text, the Markdown line context: −0.8% against codec 8 on the held-out documents.
 - **Message mode (`efex mc` / `efex mx`):** every line is one message. Without a model file the built-in text is used.

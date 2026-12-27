@@ -55,6 +55,20 @@ int main(int c, char** v) {
       for (int i = 0; i < 5; i++) { encode_with(w, m[size_t(i)].data(), m[size_t(i)].size()); w.restore(b); CHECK(state_save(w) == base); }
       Bytes y = cmx_encode(doc); CHECK(y[1] & 0x40); CHECK(cmx_decode(y.data(), y.size(), doc.size()) == doc); Bytes z = y; z[1] &= 0xbf; CHECK(rejects([&] { if (cmx_decode(z.data(), z.size(), doc.size()) != doc) throw std::runtime_error("changed"); }));
       Bytes f = cmx_encode<ModelFast>(doc); CHECK(!(f[1] & 0x40)); f[1] |= 0x40; CHECK(rejects([&] { cmx_decode<ModelFast>(f.data(), f.size(), doc.size()); })); }
+    // capital transform: round trip and length counter on random text; codecs 5, 10 and 11 with flag 16 decode; flag misuse is refused
+    { const char* al[] = {"A", "b", "Z", "\xC3\x87", "\xC3\xA7", "\xC4\x9E", "\xC4\x9F", "\xC5\x9E", "\xC5\x9F", "\xC4\xB0", "\x01", "\x02", "\x03", " ", "\xC3", "Q", "\xC3\x97", "-"};
+      for (int t = 0; t < 3000; t++) { Bytes x; const int L = int(rnd(30)); for (int i = 0; i < L; i++) { const char* q = al[rnd(18)]; while (*q) x.push_back(u8(*q++)); }
+          if (rnd(4) == 0 && !x.empty()) x[rnd(x.size())] = u8(rnd(256)); Bytes y = cap_forward(x.data(), x.size()); CHECK(captx::inverse(y.data(), y.size(), x.size(), true) == x);
+          captx::Count k; bool early = false; for (u8 c : y) { early |= k.done(x.size()); k.feed(c); } CHECK(!early && k.done(x.size()));
+          for (u32 sc : {0u, 1u}) { Bytes z = cmx_encode_r(x.data(), x.size(), 0, sc | 16); CHECK(cmx_decode(z.data(), z.size(), x.size()) == x); } }
+      Bytes txt = B("Ankara ve İstanbul. THE QUICK Brown Fox; ÇAĞRI Şehir Über NASA getElementById\n"); for (int i = 0; i < 6; i++) txt.insert(txt.end(), txt.begin(), txt.end());
+      Bytes z = cmx_encode_r(txt.data(), txt.size(), 0, 25); CHECK(z[1] & 0x80); CHECK(cmx_decode(z.data(), z.size(), txt.size()) == txt);
+      Bytes w = z; w[0] = 7; CHECK(rejects([&] { cmx_decode(w.data(), w.size(), txt.size()); }));  // a record length with the transform
+      Bytes b = b1_encode_r(txt.data(), txt.size(), 0, 16); CHECK(b[1] & 0x80); CHECK(b1_decode(b.data(), b.size(), txt.size()) == txt);
+      Bytes bn = b; bn[1] &= 0xbf; CHECK(rejects([&] { b1_decode(bn.data(), bn.size(), txt.size()); }));  // flag 16 needs flag 8
+      Bytes pq = prior_encode2(big, txt.data(), txt.size(), 16); CHECK(prior_decode2(&big, pq.data(), pq.size(), txt.size()) == txt);
+      Bytes pn = pq; pn[5] &= ~8u; CHECK(rejects([&] { prior_decode2(&big, pn.data(), pn.size(), txt.size()); }));
+      Bytes e = cmx_encode(Bytes(txt.begin(), txt.end())); CHECK(cmx_decode(e.data(), e.size(), txt.size()) == txt); }
     size_t cut_tried = 0, cut_accepted = 0;
     // adaptive channel: lost messages are never learnt, both ends stay identical, other epochs and diverged ends are refused
     { Channel A(big, 4096), B(big, 4096), C(big, 4096); std::vector<Bytes> sent; size_t got = 0;

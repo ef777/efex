@@ -1,6 +1,7 @@
 // EFEX 3.1 CMX: integer-only context mixing codec (codec id 5, format revision 2).
 // Every table is derived with integer arithmetic, so encoder and decoder agree on any platform.
 #pragma once
+#include "captx.hpp"
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
@@ -403,6 +404,13 @@ template <class M> inline Bytes decode_with(M& m, const u8* d, size_t len, size_
         if (e.over > 4) throw std::runtime_error("cmx: truncated payload"); }
     if (!e.canonical(len)) throw std::runtime_error("cmx: bad termination");
     return o; }
+// Decodes a capital-transformed stream until it holds exactly n output bytes, then inverts it (captx, word_start).
+template <class M> inline Bytes decode_cap(M& m, const u8* d, size_t len, size_t n) { Bytes t; t.reserve(n + n / 8 + 8); Decoder e(d, d + len); captx::Count k;
+    while (!k.done(n)) { if (t.size() >= 2 * n + 2) throw std::runtime_error("cmx: transformed length"); int c = 0; for (int b = 0; b < 8; b++) { int y = e.bit(u32(m.pr)); m.update(y); c = c << 1 | y; }
+        t.push_back(u8(c)); k.feed(u8(c)); if (e.over > 4) throw std::runtime_error("cmx: truncated payload"); }
+    if (!e.canonical(len)) throw std::runtime_error("cmx: bad termination");
+    return captx::inverse(t.data(), t.size(), n, true); }
+inline Bytes cap_forward(const u8* d, size_t n) { return captx::forward(d, n, true); }
 inline u32 find_record(const u8* d, size_t n) {
     // share of bytes equal to the byte one record earlier, sampled over at most 256 KiB
     const size_t m = std::min<size_t>(n, 262144); if (m < 4096) return 0; const u8* q = d + (n - m) / 2; size_t best = 0, sum = 0, cnt = 0; u32 arg = 0; std::vector<u32> hit(1025);
@@ -417,19 +425,31 @@ inline bool looks_text(const u8* d, size_t n) { const size_t m = std::min<size_t
 // bit 12: hash table up to 2^22 slots instead of 2^20; bit 13: three slots per input byte (instead of 1.5), up to 2^22.
 // The encoder sets the one bit that gives the dense table size, and none when the size equals the 3.2 rule.
 // Bit 14 (codec 5 only; written since 3.3): a third SSE stage keyed by match length, expected bit and partial byte.
+// Bit 15 (codec 5 only, no record length; since 3.3): the bytes coded are the capital transform of the part (captx.hpp).
 template <class M> inline int cmx_bits(size_t n, u32 flags) { return flags & 4 ? M::pick_bits(n * 2, M::WIDE) : M::pick_bits(n, flags & 2 ? M::WIDE : 0); }
 template <class M> inline u32 cmx_table_flag(size_t n) { const int d = M::pick_bits(n * 2, M::WIDE); return d == M::pick_bits(n) ? 0 : d == M::pick_bits(n, M::WIDE) ? 2 : 4; }
 template <class M = Model> inline Bytes cmx_encode_r(const u8* d, size_t n, u32 rec, u32 flags = 1) { flags |= cmx_table_flag<M>(n) | (std::is_same_v<M, Model> ? 8u : 0u);
-    auto m = std::make_unique<M>(n, cmx_bits<M>(n, flags), rec, flags); const u32 f = rec | flags << 11; Bytes y{u8(f), u8(f >> 8)}, b = encode_with(*m, d, n); y.insert(y.end(), b.begin(), b.end()); return y; }
+    const u32 f = rec | flags << 11; Bytes y{u8(f), u8(f >> 8)}, b;
+    if (flags & 16) { const Bytes t = cap_forward(d, n); auto m = std::make_unique<M>(2 * n + 8, cmx_bits<M>(n, flags), rec, flags); b = encode_with(*m, t.data(), t.size()); }
+    else { auto m = std::make_unique<M>(n, cmx_bits<M>(n, flags), rec, flags); b = encode_with(*m, d, n); }
+    y.insert(y.end(), b.begin(), b.end()); return y; }
+// Text parts try the capital transform: both ways up to 64 KiB, else on three 32 KiB samples.
+template <class F> inline u32 pick_cap(const Bytes& x, u32 sc, F&& size_of) { if (!sc || x.empty()) return 0; if (x.size() <= 65536) return 2;
+    size_t a = 0, b = 0; const size_t k = 32768; for (int i = 0; i < 3; i++) { const size_t o = (x.size() - k) / 2 * size_t(i); a += size_of(o, k, 0u); b += size_of(o, k, 16u); } return b < a ? 16u : 0u; }
+template <class M = Model> inline Bytes cmx_encode_text(const Bytes& x, u32 sc) { if (!std::is_same_v<M, Model>) return cmx_encode_r<M>(x.data(), x.size(), 0, sc);
+    const u32 c = pick_cap(x, sc, [&](size_t o, size_t k, u32 fl) { return cmx_encode_r<M>(x.data() + o, k, 0, sc | fl).size(); });
+    if (c != 2) return cmx_encode_r<M>(x.data(), x.size(), 0, sc | c);
+    Bytes p = cmx_encode_r<M>(x.data(), x.size(), 0, sc), q = cmx_encode_r<M>(x.data(), x.size(), 0, sc | 16); return q.size() < p.size() ? q : p; }
 template <class M = Model> inline Bytes cmx_encode(const Bytes& x, int sc = -1) { if (sc < 0) sc = looks_text(x.data(), x.size());
-    const u32 r = find_record(x.data(), x.size()); if (!r) return cmx_encode_r<M>(x.data(), x.size(), 0, sc);
+    const u32 r = find_record(x.data(), x.size()); if (!r) return cmx_encode_text<M>(x, u32(sc));
     size_t a = 0, b = 0; const size_t k = std::min<size_t>(x.size(), 32768); // three samples; a full comparison when they are close
     for (int i = 0; i < 3; i++) { const u8* q = x.data() + (x.size() - k) / 2 * size_t(i); a += cmx_encode_r<M>(q, k, r, sc).size(); b += cmx_encode_r<M>(q, k, 0, sc).size(); }
     if (a * 100 < b * 88) return cmx_encode_r<M>(x.data(), x.size(), r, sc);
-    Bytes p = cmx_encode_r<M>(x.data(), x.size(), 0, sc); if (a * 100 > b * 103) return p;
+    Bytes p = cmx_encode_text<M>(x, u32(sc)); if (a * 100 > b * 103) return p;
     Bytes q = cmx_encode_r<M>(x.data(), x.size(), r, sc); return q.size() < p.size() ? q : p; }
-template <class M = Model> inline Bytes cmx_decode(const u8* d, size_t len, size_t n) { if (len < 2) throw std::runtime_error("cmx: short payload"); const u32 f = u32(d[0] | d[1] << 8), r = f & 2047; if (r == 1 || r > 1024) throw std::runtime_error("cmx: record length"); if (f >> 15 || (!std::is_same_v<M, Model> && f >> 14)) throw std::runtime_error("cmx: unknown flags");
+template <class M = Model> inline Bytes cmx_decode(const u8* d, size_t len, size_t n) { if (len < 2) throw std::runtime_error("cmx: short payload"); const u32 f = u32(d[0] | d[1] << 8), r = f & 2047; if (r == 1 || r > 1024) throw std::runtime_error("cmx: record length"); if ((!std::is_same_v<M, Model> && f >> 14) || (f >> 15 && r)) throw std::runtime_error("cmx: unknown flags");
     const u32 t = f >> 11 & 6;  // 0: the 3.2 table rule; 2: written by the encoder of commit 2bc8384 or by a part where it is the dense size
     if (t == 6 || (t == 2 && M::pick_bits(n, M::WIDE) == M::pick_bits(n)) || (t == 4 && cmx_table_flag<M>(n) != 4)) throw std::runtime_error("cmx: table flag");
+    if (f >> 15) { auto m = std::make_unique<M>(2 * n + 8, cmx_bits<M>(n, f >> 11), r, f >> 11); return decode_cap(*m, d + 2, len - 2, n); }
     auto m = std::make_unique<M>(n, cmx_bits<M>(n, f >> 11), r, f >> 11); return decode_with(*m, d + 2, len - 2, n); }
 } // namespace efex
