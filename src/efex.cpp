@@ -23,7 +23,7 @@ static Bytes load(const std::string& p) { std::error_code ec; if (fs::is_directo
 static void save(const std::string& p, const Bytes& b, bool force) { // publish only complete files
     if (fs::exists(p) && !force) throw Error("output exists (use -f): " + p); std::string t = p + ".efextmp"; { std::ofstream f(t, std::ios::binary); f.write((const char*)b.data(), std::streamsize(b.size())); f.close(); if (!f) { fs::remove(t); throw Error("write failed"); } } fs::rename(t, p); }
 static int usage() { std::cerr <<
-    "efex c [-fast|-mid|-full|-solid|-nodedup|-rev1|-exact] [-m model.efx] [-s store] [-j N] [-f] [-r age1...] [-R recipients.txt] [-p] in out\n"
+    "efex c [-turbo|-synth|-fast|-mid|-full|-solid|-nodedup|-rev1|-exact] [-level N] [-m model.efx] [-s store] [-j N] [-f] [-r age1...] [-R recipients.txt] [-p] in out\n"
     "efex d [-m model.efx] [-s store] [-j N] [-f] [-i identity.txt] [-p] in out\n"
     "efex keygen [-classic] identity.txt  (post-quantum ML-KEM-768 + X25519 key, or X25519 with -classic; prints the public key)\n"
     "efex t file... | efex l file | efex b file...\n"
@@ -33,6 +33,7 @@ static int usage() { std::cerr <<
     "  each line is a message; -k K: both ends learn every K messages (adaptive, records name their epoch)\n"
     "-m also takes a zstd dictionary (zstd --train); parts may then use zstd-19 with it (codec 14), also with -fast.\n"
     "-turbo: production profile, one zstd pass on all threads (level 3; -level N for 1..19); with -m dictionary.zdict, 1 MiB parts use it.\n"
+    "-synth: fast-mode zero-schema structural transform (CSV/TSV+Wave LPC, logs, binary records; codec 15, combines with -level N and -solid).\n"
     "-mid: six-context model, about twice as fast. -solid: one CMX part up to 16 MiB (default 1 MiB parts decode in parallel).\n"
     "Files over one part: long repeats across parts become references first (-nodedup turns this off).\n"
     "-p reads the passphrase from EFEX_PASSPHRASE or asks on the terminal. Encrypted output is a standard age v1 file.\n"; return 2; }
@@ -49,12 +50,12 @@ static std::string ask_passphrase(const char* prompt) {
 static std::vector<std::string> key_lines(const std::string& p) { std::vector<std::string> o; std::string t; std::ifstream f(p); if (!f) throw Error("cannot read " + p);
     while (std::getline(f, t)) { while (!t.empty() && (t.back() == '\r' || t.back() == ' ')) t.pop_back(); if (!t.empty() && t[0] != '#') o.push_back(t); } return o; }
 
-constexpr const char* EFEX_VERSION = "3.6";
+constexpr const char* EFEX_VERSION = "3.7";
 int main(int c, char** v) { try {
     if (c == 2 && (std::string(v[1]) == "version" || std::string(v[1]) == "--version")) { std::cout << "efex " << EFEX_VERSION << "\n"; return 0; }
     if (c < 3) return usage(); std::string cmd = v[1]; Options o; Limits L; bool force = false, pass = false, classic = false; size_t kk = 0; Bytes prior, zdict; std::vector<std::string> a, rec, ids; std::unique_ptr<Store> store;
     for (int i = 2; i < c; i++) { std::string s = v[i]; const bool more = i + 1 < c;
-        if (s == "-fast") o.archive = false; else if (s == "-turbo") { o.archive = false; if (!o.turbo) o.turbo = 3; } else if (s == "-level" && more) o.turbo = std::clamp(atoi(v[++i]), 1, 19), o.archive = false; else if (s == "-mid") o.mid = true; else if (s == "-solid") o.part = PART2; else if (s == "-nodedup") o.dedup = false; else if (s == "-part" && more) o.part = size_t(std::clamp(atoi(v[++i]), 64, 16384)) * 1024 / GRID * GRID; else if (s == "-full") o.full = true; else if (s == "-rev1") o.rev = 1, o.exact = true; else if (s == "-exact") o.exact = true; else if (s == "-f") force = true;
+        if (s == "-fast") o.archive = false; else if (s == "-turbo") { o.archive = false; if (!o.turbo) o.turbo = 3; } else if (s == "-synth") { o.synth = true; o.archive = false; if (!o.turbo) o.turbo = 3; } else if (s == "-level" && more) o.turbo = std::clamp(atoi(v[++i]), 1, 19), o.archive = false; else if (s == "-mid") o.mid = true; else if (s == "-solid") o.part = PART2; else if (s == "-nodedup") o.dedup = false; else if (s == "-part" && more) o.part = size_t(std::clamp(atoi(v[++i]), 64, 16384)) * 1024 / GRID * GRID; else if (s == "-full") o.full = true; else if (s == "-rev1") o.rev = 1, o.exact = true; else if (s == "-exact") o.exact = true; else if (s == "-f") force = true;
         else if (s == "-m" && more) { Bytes f = load(v[++i]); if (is_zdict(f)) { if (f.size() > PRIOR_MAX) throw Error("dictionary size"); zdict = std::move(f); o.zdict = L.zdict = &zdict; }
             else { prior = unpack_model(f); if (prior.empty() || prior.size() > PRIOR_MAX) throw Error("model size"); o.prior = L.prior = &prior; } }
         else if (s == "-s" && more) { store = std::make_unique<Store>(v[++i]); o.store = L.store = store.get(); }

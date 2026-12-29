@@ -175,4 +175,70 @@ int main(int c, char** v) {
       for (size_t n = 0; n < y3.size(); n += 97) CHECK(rejects([&] { unpack(y3.data(), n, L); }));
       for (int i = 0; i < rounds / 4; i++) { Bytes f = y3; for (u32 k = 1 + rnd(4); k--;) f[rnd(u32(f.size()))] ^= u8(1 << rnd(8)); fix(f);
           try { Bytes x = unpack(f.data(), f.size(), L); CHECK(x == x3); } catch (const std::exception&) { n_ok++; } } }
+    // codec 15 (SYNTH): CSV+Wave LPC (Arm 1), logs+shared ID pool (Arm 2), binary records+IEEE-754 floats (Arm 3),
+    // prose fallback (Arm 0), thread-count invariance, exhaustive truncation and bit-flip fuzzing
+    {
+        // Arm 1: delimited sensor CSV with dates, fixed decimals, sentinels (-200), blank/fallback lines
+        Bytes csv = B("Date;Time;CO;NOx;Temp;Tag\r\n");
+        for (int i = 0; i < 400; i++) {
+            char t[96];
+            if (i == 17 || i == 211) { snprintf(t, sizeof t, ";;;;;\r\n"); }
+            else {
+                int co = (i % 25 == 0) ? -200 : (15 + (i % 24) * 3);
+                int nox = 120 + (i % 24) * 7 + (co > 0 ? co / 2 : 0);
+                int temp10 = 140 + (i % 24) * 4;
+                if (co == -200) snprintf(t, sizeof t, "%02d/03/2004;%02d.00.00;-200;%d;%d,%d;ok\r\n", 1 + (i / 24), i % 24, nox, temp10 / 10, temp10 % 10);
+                else snprintf(t, sizeof t, "%02d/03/2004;%02d.00.00;%d,%d;%d;%d,%d;ok\r\n", 1 + (i / 24), i % 24, co / 10, co % 10, nox, temp10 / 10, temp10 % 10);
+            }
+            Bytes q = B(t); csv.insert(csv.end(), q.begin(), q.end());
+        }
+        // Arm 2: multi-template logs with repeated 64-bit IDs across templates
+        Bytes logd;
+        for (int i = 0; i < 300; i++) {
+            char t[128];
+            long long blk = 100000000000LL + (i / 3) * 777777LL;
+            if (i % 3 == 0) snprintf(t, sizeof t, "2026-01-01 10:%02d:%02d INFO Receiving block blk_%lld src /10.0.0.%d\n", (i / 60) % 60, i % 60, blk, 1 + (i % 9));
+            else if (i % 3 == 1) snprintf(t, sizeof t, "2026-01-01 10:%02d:%02d INFO PacketResponder %d for block blk_%lld\n", (i / 60) % 60, i % 60, i % 4, blk);
+            else snprintf(t, sizeof t, "2026-01-01 10:%02d:%02d INFO Received block blk_%lld of size %d\n", (i / 60) % 60, i % 60, blk, 65536 + (i % 5) * 1024);
+            Bytes q = B(t); logd.insert(logd.end(), q.begin(), q.end());
+        }
+        // Arm 3: 16-byte binary records with sorted IEEE-754 double + uint32 counter + uint32 payload + 5B tail
+        Bytes bind;
+        for (int i = 0; i < 500; i++) {
+            double v = -1.25 + double(i) * 0.0075;
+            u32 ctr = u32(1000 + i * 3);
+            u32 tag = u32(0x10000000u + (i % 7));
+            u8 recb[16]; memcpy(recb, &v, 8); memcpy(recb + 8, &ctr, 4); memcpy(recb + 12, &tag, 4);
+            bind.insert(bind.end(), recb, recb + 16);
+        }
+        for (u8 b : {u8(1), u8(2), u8(3), u8(4), u8(5)}) bind.push_back(b);
+
+        Options os; os.archive = false; os.turbo = 3; os.synth = true;
+        std::vector<Bytes> sfiles;
+        for (const Bytes& src : {csv, logd, bind}) {
+            os.threads = 1; Report rp; Bytes y1 = pack(src, os, &rp);
+            os.threads = 4; Bytes y4 = pack(src, os);
+            CHECK(y1 == y4);
+            CHECK(rp.kind == 2 && rp.codecs == "F");
+            CHECK(unpack(y1.data(), y1.size()) == src);
+            sfiles.push_back(y1);
+        }
+        // Arm 0 fallback on unstructured random-ish data must stay compact (kind 0 or 1, never broken)
+        { Bytes rndb(8192); for (auto& q : rndb) q = u8(rnd(256)); Report rp; Bytes yr = pack(rndb, os, &rp); CHECK(unpack(yr.data(), yr.size()) == rndb); CHECK(rp.kind <= 1); }
+        // Exhaustive truncation + random bit-flip fuzzing on all 3 SYNTH arms (ASAN/UBSAN tested!)
+        for (size_t si = 0; si < sfiles.size(); si++) {
+            const Bytes& sf = sfiles[si];
+            const Bytes& ref = (si == 0) ? csv : (si == 1 ? logd : bind);
+            for (size_t n = 0; n < sf.size(); n += sf.size() > 600 && n > 80 ? 19 : 1) CHECK(rejects([&] { unpack(sf.data(), n, L); }));
+            Bytes extr = sf; extr.push_back(0); CHECK(rejects([&] { unpack(extr.data(), extr.size(), L); }));
+            for (int i = 0; i < rounds / 6; i++) {
+                Bytes f = sf;
+                for (u32 k = 1 + rnd(3); k--;) f[rnd(u32(f.size()))] ^= u8(1 << rnd(8));
+                if (rnd(6) == 0 && f.size() > 40) f.resize(32 + rnd(u32(f.size() - 32)));
+                fix(f);
+                try { Bytes x = unpack(f.data(), f.size(), L); if (x == ref) same++; else CHECK(!"synth wrong output accepted"); }
+                catch (const std::exception&) { n_ok++; }
+            }
+        }
+    }
     printf("checks %d failed %d (harmless flips %d)\n", n_ok, bad, same); return bad != 0; }

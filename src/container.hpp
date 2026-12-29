@@ -25,7 +25,7 @@ inline u32 crc32(const u8* p, size_t n) { static const auto t = [] { std::vector
 inline u32 crc32(const Bytes& b) { return crc32(b.data(), b.size()); }
 struct Store;
 struct Limits { u64 max_output = u64(1) << 30; u64 max_index = 1 << 20; u64 max_window = 8 << 20; unsigned threads = 4; const Bytes* prior = nullptr; const Store* store = nullptr; const Bytes* zdict = nullptr; };
-enum Codec : u8 { RAW, ZSTD, D1Z, D2Z, CM7, CMX, D1X, D2X, CMXP, CMXF, CMXB, CMXQ, CMXB2, CMXR, ZDICT, NCODEC };
+enum Codec : u8 { RAW, ZSTD, D1Z, D2Z, CM7, CMX, D1X, D2X, CMXP, CMXF, CMXB, CMXQ, CMXB2, CMXR, ZDICT, SYNTH, NCODEC };
 constexpr size_t GRID = 65536, PART1 = size_t(1) << 20, PART2 = size_t(1) << 24;
 
 // One standard zstd frame from several threads (zstd's own workers; the bytes do not depend on the worker count >= 1).
@@ -44,6 +44,12 @@ inline Bytes zd(const u8* d, size_t len, u64 cap, const Limits& L, bool exact) {
     size_t f = ZSTD_findFrameCompressedSize(d, len); if (ZSTD_isError(f) || f != len) throw Error("zstd: frame length");
     thread_local struct D { ZSTD_DCtx* c = ZSTD_createDCtx(); ~D() { ZSTD_freeDCtx(c); } } t; if (!t.c) throw Error("zstd: context");
     Bytes x(size_t(h.frameContentSize)); size_t n = ZSTD_decompressDCtx(t.c, x.data(), x.size(), d, len); if (ZSTD_isError(n) || n != x.size()) throw Error("zstd: decode"); return x; }
+
+inline void put(Bytes& o, u64 v, int n) { for (int i = 0; i < n; i++) o.push_back(u8(v >> (8 * i))); }
+inline u64 get(const u8* p, int n) { u64 v = 0; for (int i = n; i--;) v = v << 8 | p[i]; return v; }
+} // namespace efex
+#include "synth.hpp"
+namespace efex {
 
 // Codec 8: CMX primed with an installed, immutable text. Payload: u32le CRC-32 of that text, then the coded bytes.
 constexpr size_t PRIOR_MAX = size_t(4) << 20;
@@ -222,6 +228,7 @@ inline Bytes ref_decode(const Store* st, const u8* d, size_t len, size_t n) { if
 inline Bytes encode_part(Codec c, const Bytes& x) { switch (c) {
     case RAW: return x; case ZSTD: return zc(x); case D1Z: return zc(num_forward(x, 1)); case D2Z: return zc(num_forward(x, 2));
     case CM7: return cm7<true>(x.data(), x.size(), x.size()); case CMX: return cmx_encode(x); case CMXF: return cmx_encode<ModelFast>(x); case CMXB: return b1_encode(x); case CMXB2: return b1_encode(x, 2);
+    case SYNTH: { Bytes s = synth::encode(x, 19, SIZE_MAX); if (s.empty()) throw Error("synth: unsupported input"); return s; }
     default: { Bytes t = num_forward(x, c == D1X ? 1 : 2), o; for (int k = 0; k < 4; k++) o.push_back(u8(t.size() >> (8 * k))); Bytes y = cmx_encode(t); o.insert(o.end(), y.begin(), y.end()); return o; } } }
 inline Bytes decode_part(u8 c, const u8* d, size_t len, size_t n, const Limits& L) { const u64 mid = 4 + 7 * u64(n); switch (c) {
     case RAW: if (len != n) throw Error("raw: length"); return Bytes(d, d + len);
@@ -230,10 +237,9 @@ inline Bytes decode_part(u8 c, const u8* d, size_t len, size_t n, const Limits& 
     case D1X: case D2X: { if (len < 4) throw Error("dx: short"); u64 t = u64(d[0]) | u64(d[1]) << 8 | u64(d[2]) << 16 | u64(d[3]) << 24; if (t > mid) throw Error("dx: length"); return num_inverse(cmx_decode(d + 4, len - 4, size_t(t)), c == D1X ? 1 : 2, n); }
     case CMXP: return prior_decode(L.prior, d, len, n); case CMXQ: return prior_decode2(L.prior, d, len, n); case CMXB: return b1_decode(d, len, n); case CMXB2: return b1_decode(d, len, n, 2); case CMXR: return ref_decode(L.store, d, len, n);
     case ZDICT: return zdict_decode(L.zdict, d, len, n, L);
+    case SYNTH: return synth::decode(d, len, n, L);
     default: throw Error("unknown codec"); } }
 
-inline void put(Bytes& o, u64 v, int n) { for (int i = 0; i < n; i++) o.push_back(u8(v >> (8 * i))); }
-inline u64 get(const u8* p, int n) { u64 v = 0; for (int i = n; i--;) v = v << 8 | p[i]; return v; }
 struct Row { u64 off, poff; u32 crc; u8 codec; };
 inline Bytes header(int rev, int kind, const Bytes& x, const Bytes& idx) { Bytes h{'E', 'F', 'X', '3', u8(rev), u8(kind), 0, 0}; put(h, x.size(), 8); put(h, idx.size() / 24, 4); put(h, crc32(x), 4); put(h, crc32(idx), 4); put(h, crc32(h), 4); return h; }
 
@@ -300,7 +306,7 @@ inline Bytes unpack(const u8* p, size_t n, const Limits& L) { Parsed f = parse(p
     else { std::vector<Bytes> o(f.rows.size()); parallel(o.size(), L.threads, [&](size_t i) { o[i] = unpack_part(f, i, L); }); x.reserve(size_t(f.raw)); for (auto& b : o) x.insert(x.end(), b.begin(), b.end()); }
     if (x.size() != f.raw || crc32(x) != f.crc) throw Error("file: length or crc"); return x; }
 
-struct Options { int rev = 2; bool archive = true; bool full = false; bool exact = false; bool mid = false; unsigned threads = 4; const Bytes* prior = nullptr; size_t part = PART1; bool dedup = true; const Store* store = nullptr; const Bytes* zdict = nullptr; int turbo = 0; };  // turbo: zstd level of the production profile (0 = off)
+struct Options { int rev = 2; bool archive = true; bool full = false; bool exact = false; bool mid = false; unsigned threads = 4; const Bytes* prior = nullptr; size_t part = PART1; bool dedup = true; const Store* store = nullptr; const Bytes* zdict = nullptr; int turbo = 0; bool synth = false; };  // turbo: zstd level of the production profile (0 = off); synth: codec 15 structural/wave/binrec pre-transform
 struct Report { int kind = 0; size_t parts = 0; std::string codecs; size_t tried = 0; };
 struct Cand { Codec c; Bytes y; };
 // Selector: zstd-1 probes on the plain and delta streams decide which CMX candidates are worth running.
@@ -336,8 +342,25 @@ inline Bytes pack(const Bytes& x, const Options& o = {}, Report* rep = nullptr) 
     auto emit = [&](const Plan& seg, std::vector<Cand>& c) { // write an indexed file for a finished plan
         Bytes idx, pay; std::string names; for (size_t i = 0; i < c.size(); i++) { put(idx, seg[i].first, 8); put(idx, pay.size(), 8); put(idx, crc32(&x[seg[i].first], seg[i].second - seg[i].first), 4); idx.push_back(c[i].c); put(idx, 0, 3); pay.insert(pay.end(), c[i].y.begin(), c[i].y.end()); names += char(c[i].c < 10 ? '0' + c[i].c : 'A' + c[i].c - 10); }  // one character per part: 0-9, then A = codec 10, B = codec 11
         Bytes h = header(o.rev, 2, x, idx); h.insert(h.end(), idx.begin(), idx.end()); h.insert(h.end(), pay.begin(), pay.end()); if (h.size() < best.size()) { best = std::move(h); r.kind = 2; r.parts = c.size(); r.codecs = names; r.tried = 0; } };
-    if (o.turbo) {  // production profile: one pass, no search. Without a dictionary one zstd frame (kind 1); with one, 1 MiB parts coded with it in parallel
-        if (!o.zdict) { Bytes h = header(o.rev, 1, x, none), z = zmt(x, o.turbo, o.threads); h.insert(h.end(), z.begin(), z.end()); if (h.size() < best.size()) { best = std::move(h); r.kind = 1; } }
+    if (o.turbo) {  // production profile: one pass, no search. Without a dictionary one zstd frame (kind 1); with -synth, parallel structural/wave/binrec parts (codec 15); with -m dictionary, 1 MiB parts coded with it
+        if (o.synth && !o.zdict && o.rev == 2) {
+            Plan pl; for (size_t a = 0; a < N; a += o.part) pl.push_back({a, std::min(N, a + o.part)});
+            std::vector<Cand> c(pl.size());
+            std::atomic<bool> any_synth{false};
+            parallel(pl.size(), o.threads, [&](size_t i) {
+                Bytes v = slice(pl[i].first, pl[i].second);
+                Bytes z = synth::zc_fast(v, o.turbo);
+                Bytes s = synth::encode(v, o.turbo, z.size());
+                if (!s.empty() && s.size() < v.size()) { any_synth.store(true, std::memory_order_relaxed); c[i] = Cand{SYNTH, std::move(s)}; }
+                else if (z.size() < v.size()) c[i] = Cand{ZSTD, std::move(z)};
+                else c[i] = Cand{RAW, std::move(v)};
+            });
+            if (any_synth.load()) emit(pl, c);
+            if (!any_synth.load() || pl.size() > 1) {
+                Bytes h = header(o.rev, 1, x, none), z = zmt(x, o.turbo, o.threads); h.insert(h.end(), z.begin(), z.end());
+                if (h.size() < best.size()) { best = std::move(h); r.kind = 1; r.parts = 0; r.codecs.clear(); }
+            }
+        } else if (!o.zdict) { Bytes h = header(o.rev, 1, x, none), z = zmt(x, o.turbo, o.threads); h.insert(h.end(), z.begin(), z.end()); if (h.size() < best.size()) { best = std::move(h); r.kind = 1; } }
         else { Plan pl; for (size_t a = 0; a < N; a += PART1) pl.push_back({a, std::min(N, a + PART1)}); std::vector<Cand> c(pl.size());
             const ZCDict& zd = zcdict(*o.zdict, o.turbo); parallel(pl.size(), o.threads, [&](size_t i) { Bytes v = slice(pl[i].first, pl[i].second); Bytes y = zdict_encode_fast(zd, v); c[i] = y.size() < v.size() ? Cand{ZDICT, std::move(y)} : Cand{RAW, std::move(v)}; }); emit(pl, c); }
         if (rep) *rep = r; return best; }
